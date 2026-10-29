@@ -68,8 +68,8 @@ renodx::utils::settings::Settings settings = {
         .can_reset = true,
         .label = "Tone Mapper",
         .section = "Tone Mapping",
-        .tooltip = "Vanilla keeps the game's own curve, including its saturate. Vanilla+ replaces it with an unbounded extended curve and expands to Peak/Game (4.9x at 203/1000), which needs a float container to survive. This DX11 chain writes every pass after 0x3E into a 10-bit UNORM target, so anything above 1.0 is clipped on write and Vanilla+ shows up as flat white highlights. Leave this on Vanilla until the 0x268 intermediate and the back buffer are upgraded to FP16.",
-        .labels = {"Vanilla", "Vanilla+ (needs FP16)"},
+        .tooltip = "Vanilla keeps the game's own curve, including its saturate, so the image is identical to the game and tops out at Game Brightness. Vanilla+ swaps that for an unbounded extended curve and expands to Peak/Game, which is what produces real HDR highlights. The container supports it: ReShade.log confirms every replaced pass writes an R16G16B16A16_FLOAT clone, so values above 1.0 survive to the proxy. Set Peak Brightness to your display's measured peak first, or highlights above it will hard clip to white and read as blown out.",
+        .labels = {"Vanilla", "Vanilla+"},
     },
     new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
@@ -1196,11 +1196,22 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     // letting it read as a brightness regression.
     std::stringstream stream;
     const float paper_white = shader_injection.diffuse_white_nits > 0.f ? shader_injection.diffuse_white_nits : 203.f;
+    const bool vanilla_mapper = shader_injection.tone_map_type < 0.5f;
     stream << "[RenoDX] DL2 paper white: composite 1.0 -> "
            << paper_white
            << " nits, peak -> " << shader_injection.peak_white_nits
            << " nits (headroom " << (shader_injection.peak_white_nits / paper_white)
-           << "x). Vanilla is SDR and Windows multiplies it by the 'SDR content brightness' slider, so it is not a 203 nit reference. "
+           << "x), tone mapper = " << (vanilla_mapper ? "Vanilla" : "Vanilla+");
+    if (vanilla_mapper) {
+      // 0x3E36DA5B keeps vanilla's saturate in this mode, so the whole image is
+      // display referred and nothing can exceed 1.0. Peak is then dead weight
+      // and the brightest pixel in the game is exactly paper white.
+      stream << " (saturates at 1.0, so the image tops out at " << paper_white
+             << " nits and Peak Brightness is unused; switch to Vanilla+ for HDR highlights)";
+    } else {
+      stream << " (unbounded, highlights land at Peak Brightness)";
+    }
+    stream << ". Vanilla is SDR and Windows multiplies it by the 'SDR content brightness' slider, so it is not a 203 nit reference. "
               "If the image reads darker than vanilla, raise Tone Mapping -> Game Brightness toward that slider's nits; "
               "Windows HDR must be enabled or the PQ output will look washed out.";
     reshade::log::message(reshade::log::level::info, stream.str().c_str());

@@ -89,10 +89,12 @@ void main(
   // letterbox / pillarbox mask
   bool outside = (abs(v1.w) > LetterboxHalfHeight) || (abs(v1.z) > LetterboxHalfWidth);
   o0.xyz = (LetterboxEnable > 0.0) ? (outside ? 0.0 : col.xyz) : col.xyz;
-  // No encode here. The swapchain upgrade rewrites this view from
-  // r8g8b8a8_unorm_srgb to r10g10b10a2_unorm, which is not an sRGB format, so
-  // the hardware no longer performs the encode vanilla relied on. Writing
-  // linear keeps this pass consistent with the vanilla shader it replaces,
-  // which also writes linear, and lets the swapchain proxy use one decoding
-  // setting regardless of whether the replacements are enabled.
+  // No encode here. The resource upgrade redirects this target from
+  // r8g8b8a8_unorm_srgb to an r16g16b16a16_float clone, and float has no sRGB
+  // encode, so the hardware no longer performs the encode vanilla relied on.
+  // Writing linear keeps this pass consistent with the vanilla shader it
+  // replaces, which also writes linear, and lets the swapchain proxy use one
+  // decoding setting regardless of whether the replacements are enabled.
+  // Confirmed from ReShade.log: every replaced pass binds
+  // view_fmt=0xa (R16G16B16A16_FLOAT) 2560x1440 with clone=1.
 }
