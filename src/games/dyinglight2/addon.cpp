@@ -305,14 +305,14 @@ void ConfigureDl2Dx11ResourceUpgrades(reshade::api::device* device) {
     return;
   }
 
-  // cf8c37ce relaxed ONLY the first entry (r8g8b8a8_typeless). Relaxing the
-  // second one (r8g8b8a8_unorm) as well made it match every RGBA8 UNORM render
+  // Relax size matching on the three typed-by-slot r8g8b8a8_typeless rules.
+  // Never relax the UNORM rules: doing so matches every RGBA8 UNORM render
   // target at any size, including the deferred albedo/normal targets, which
-  // then got an FP16 clone whose contents the lighting resolve never saw. That
-  // is the "white untextured model" regression. Keep it to entry 0.
+  // then get an FP16 clone the lighting resolve never sees. That is the
+  // "white untextured model" regression.
   auto dx11_resource_upgrade_infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
   if (dx11_resource_upgrade_infos.empty()) return;
-  const auto relaxed_entries = std::min<size_t>(dx11_resource_upgrade_infos.size(), 1);
+  const auto relaxed_entries = std::min<size_t>(dx11_resource_upgrade_infos.size(), 3);
   for (size_t i = 0; i < relaxed_entries; ++i) {
     dx11_resource_upgrade_infos[i].ignore_size = true;
   }
@@ -1093,18 +1093,29 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             .pixel_shader = __swap_chain_proxy_pixel_shader_dx12}},
       };
 
+      // The typeless scene targets are selected by render-target SLOT, not by
+      // size. Our previous single rule had index == -1 and ignore_size == false,
+      // and in DX12 it matched nothing at all: every "upgrading" line in
+      // ReShade.log was a back buffer view, so the 0x3E -> 0x268 chain stayed
+      // RGBA8 and lost all HDR headroom.
+      //
+      // codex/dl2-hdr-next derives the slot set from video.scr. With
+      // Upscaler(1) (the setting in this install) it auto-selects mode 0, whose
+      // typeless candidate mask is slots 4, 5 and 7. Mode 32 (Upscaler(2) with
+      // Upscaling(1)) would use 0 and 1 instead.
+      for (const int32_t scene_target_index : {4, 5, 7}) {
+        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+            .old_format = reshade::api::format::r8g8b8a8_typeless,
+            .new_format = reshade::api::format::r16g16b16a16_float,
+            .index = scene_target_index,
+            .ignore_size = false,
+            .use_resource_view_cloning = true,
+            .use_resource_view_hot_swap = false,
+            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+            .usage_include = reshade::api::resource_usage::render_target,
+        });
+      }
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-        .old_format = reshade::api::format::r8g8b8a8_typeless,
-        .new_format = reshade::api::format::r16g16b16a16_float,
-        // Match the RAR/TGH baseline: only the scene target at the expected
-        // dimensions receives the FP16 clone.
-        .ignore_size = false,
-        .use_resource_view_cloning = true,
-        .use_resource_view_hot_swap = false,
-                .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-        .usage_include = reshade::api::resource_usage::render_target,
-            });
-            renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
         .ignore_size = false,
@@ -1215,6 +1226,20 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
               "If the image reads darker than vanilla, raise Tone Mapping -> Game Brightness toward that slider's nits; "
               "Windows HDR must be enabled or the PQ output will look washed out.";
     reshade::log::message(reshade::log::level::info, stream.str().c_str());
+
+    // Make the configured slot rules visible in the log. With index == -1 the
+    // typeless rules silently matched nothing in DX12 and the whole 0x3E ->
+    // 0x268 chain stayed RGBA8, so this is worth printing on every attach.
+    std::stringstream upgrade_stream;
+    upgrade_stream << "[RenoDX] DL2 scene target upgrades: ";
+    for (const auto& info : renodx::mods::swapchain::v2::resource_upgrade_infos) {
+      upgrade_stream << '[' << static_cast<uint32_t>(info.old_format)
+                     << "->" << static_cast<uint32_t>(info.new_format)
+                     << " slot=" << info.index
+                     << " ignore_size=" << (info.ignore_size ? 1 : 0)
+                     << " hot_swap=" << (info.use_resource_view_hot_swap ? 1 : 0) << "] ";
+    }
+    reshade::log::message(reshade::log::level::info, upgrade_stream.str().c_str());
   }
 
   const auto& active_custom_shaders = !use_custom_shaders
