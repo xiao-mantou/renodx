@@ -1,38 +1,52 @@
 #include "../shared.h"
 
+// ---- Created with 3Dmigoto v1.3.16 on Wed Jul 22 13:25:58 2026
 Texture2D<float4> t1 : register(t1);
+
 Texture2D<float4> t0 : register(t0);
+
 SamplerState s1_s : register(s1);
+
 SamplerState s0_s : register(s0);
 
-cbuffer cb0 : register(b0) {
+cbuffer cb0 : register(b0)
+{
   float4 cb0[3];
 }
 
+
+
+
+// 3Dmigoto declarations
+#define cmp -
+
+
 void main(
-    float4 v0 : SV_POSITION0,
-    float4 v1 : TEXCOORD0,
-    float4 v2 : TEXCOORD1,
-    out float4 o0 : SV_TARGET0) {
-  const float2 edge0 = cb0[1].xx * v2.zw;
-  const float2 edge1 = 1.0 - v2.zw * cb0[1].xx;
-  if (any(edge0 < 0.0) || any(edge1 < 0.0)) discard;
+  float4 v0 : SV_POSITION0,
+  float4 v1 : TEXCOORD0,
+  float4 v2 : TEXCOORD1,
+  out float4 o0 : SV_TARGET0)
+{
+  float4 r0,r1;
+  uint4 bitmask, uiDest;
+  float4 fDest;
 
-  const float4 texture_color = t0.Sample(s0_s, v2.xy);
-  float4 ui_color = float4(1.0, 1.0, 1.0, texture_color.x) * cb0[0].wwww
-      + cb0[0].zzzz * texture_color;
-  ui_color *= v1;
-  const float mask = saturate(t1.Sample(s1_s, v2.zw).x * cb0[2].y + cb0[2].x);
-  o0.rgb = ui_color.rgb * mask;
-  // The composite is linear at this point (0x268BAB6D ends linear), and the
-  // swapchain upgrade to r10g10b10a2_unorm stops the hardware from encoding on
-  // write, so the buffer the UI blends into holds linear light. A gamma round
-  // trip is therefore both unnecessary and wrong: decode -> scale -> encode
-  // collapses to a gain of (ui/game)^2.2, which over-drives the UI slider by a
-  // power of 2.2 and is only identity when the two nits values are equal.
-  // A plain linear gain makes the slider mean what it says and keeps the UI
-  // and the scene sharing a single decode at the swapchain.
+  r0.xy = cb0[1].xx * v2.zw;
+  r0.zw = -v2.zw * cb0[1].xx + float2(1,1);
+  r0.xyzw = cmp(r0.xyzw < float4(0,0,0,0));
+  r0.xy = (int2)r0.zw | (int2)r0.xy;
+  r0.x = (int)r0.y | (int)r0.x;
+  if (r0.x != 0) discard;
+  r0.xyz = float3(1,1,1);
+  r1.xyzw = t0.Sample(s0_s, v2.xy).xyzw;
+  r0.w = r1.x;
+  r1.xyzw = cb0[0].zzzz * r1.xyzw;
+  r0.xyzw = r0.xyzw * cb0[0].wwww + r1.xyzw;
+  r0.xyzw = v1.xyzw * r0.xyzw;
+  r1.x = t1.Sample(s1_s, v2.zw).x;
+  r1.x = saturate(r1.x * cb0[2].y + cb0[2].x);
+  o0.xyz = r1.xxx * r0.xyz;
+  o0.w = r0.w;
   o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
-
-  o0.a = ui_color.a;
+  return;
 }

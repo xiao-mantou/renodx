@@ -1,28 +1,36 @@
 #include "../shared.h"
 
+// ---- Created with 3Dmigoto v1.3.16 on Wed Jul 22 13:25:57 2026
 Texture2D<float4> t0 : register(t0);
+
 SamplerState s0_s : register(s0);
 
-cbuffer cb0 : register(b0) {
+cbuffer cb0 : register(b0)
+{
   float4 cb0[1];
 }
 
-void main(
-    float4 v0 : SV_POSITION0,
-    float4 v1 : TEXCOORD0,
-    float2 v2 : TEXCOORD1,
-    out float4 o0 : SV_TARGET0) {
-  const float2 mask = t0.Sample(s0_s, v2.xy).xw;
-  o0.rgb = v1.rgb;
-  // The composite is linear at this point (0x268BAB6D ends linear), and the
-  // swapchain upgrade to r10g10b10a2_unorm stops the hardware from encoding on
-  // write, so the buffer the UI blends into holds linear light. A gamma round
-  // trip is therefore both unnecessary and wrong: decode -> scale -> encode
-  // collapses to a gain of (ui/game)^2.2, which over-drives the UI slider by a
-  // power of 2.2 and is only identity when the two nits values are equal.
-  // A plain linear gain makes the slider mean what it says and keeps the UI
-  // and the scene sharing a single decode at the swapchain.
-  o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
 
-  o0.a = v1.a * dot(mask.yx, cb0[0].zw);
+
+
+// 3Dmigoto declarations
+#define cmp -
+
+
+void main(
+  float4 v0 : SV_POSITION0,
+  float4 v1 : TEXCOORD0,
+  float2 v2 : TEXCOORD1,
+  out float4 o0 : SV_TARGET0)
+{
+  float4 r0;
+  uint4 bitmask, uiDest;
+  float4 fDest;
+
+  r0.xy = t0.Sample(s0_s, v2.xy).xw;
+  r0.x = dot(r0.yx, cb0[0].zw);
+  o0.w = v1.w * r0.x;
+  o0.xyz = v1.xyz;
+  o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
+  return;
 }
