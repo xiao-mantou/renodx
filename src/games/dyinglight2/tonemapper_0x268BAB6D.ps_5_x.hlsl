@@ -25,76 +25,50 @@ void main(
 {
   float4 col = t0.SampleLevel(s0_s, v1.xy, 0);
   o0.w = col.w;
-  float4 colIn = col;
+  const float4 colIn = col;
 
-  if (RENODX_TONE_MAP_TYPE == 0.f) { // vanilla
-    // lut
-    col.xyz = renodx::color::srgb::EncodeSafe(col.xyz);
-    col.xyz = col.rgb * (31.0 / 32.0) + (0.5 / 32.0);
-    col.xyz = t1.SampleLevel(s1_s, col.rgb, 0).rgb;
-    col.xyz = renodx::color::srgb::DecodeSafe(col.xyz);
+  // The 3D LUT is display referred: vanilla feeds it the output of the tone
+  // mapper, which is already in [0,1]. 0x3E36DA5B no longer clips in HDR mode,
+  // so the signal has to be brought into that domain first, sampled, then
+  // reconstructed. ComputeMaxChannelScale is the repo's N2 normaliser
+  // (tonemap/neutwo.hlsl) and is the helper the wobblylife reference uses for
+  // this exact job.
+  //
+  // In vanilla mode scale is 1, which makes the multiply and the divide below
+  // exact no-ops, so both paths run identical grade math.
+  const float scale = (RENODX_TONE_MAP_TYPE == 0.f)
+                          ? 1.f
+                          : renodx::tonemap::neutwo::ComputeMaxChannelScale(colIn.rgb);
+  col.rgb *= scale;
 
-    // luminance-preserving white balance (vanilla)
-    float3 whiteBalance = BlackbodyTint(WhiteTemperatureK);
-    float3 tinted = col.xyz * whiteBalance;
-    tinted *= renodx::color::y::from::BT709(col.xyz) / max(1e-4, renodx::color::y::from::BT709(tinted));
-    col.xyz = (WhiteTemperatureK != 6500.0) ? tinted : col.xyz;
+  // lut, exact vanilla addressing: sRGB encode, half-texel offset, sample, decode
+  col.xyz = renodx::color::srgb::EncodeSafe(col.xyz);
+  col.xyz = col.rgb * (31.0 / 32.0) + (0.5 / 32.0);
+  col.xyz = t1.SampleLevel(s1_s, col.rgb, 0).rgb;
+  col.xyz = renodx::color::srgb::DecodeSafe(col.xyz);
 
-    // tonemap
-    col.xyz = softclip(col.xyz, SoftClipStrength);
+  // luminance-preserving white balance (vanilla)
+  float3 whiteBalance = BlackbodyTint(WhiteTemperatureK);
+  float3 tinted = col.xyz * whiteBalance;
+  tinted *= VanillaLuma(col.xyz) / max(1e-4, VanillaLuma(tinted));
+  col.xyz = (WhiteTemperatureK != 6500.0) ? tinted : col.xyz;
 
-    // saturation by Y (vanilla)
-    float luma = saturate(renodx::color::y::from::BT709(col.xyz));
-    col.xyz = lerp(luma, col.xyz, Saturation);
-  } else {  // vanilla plus (hdr)
-    // lut, scaled around the max channel
-    float scale = renodx::tonemap::neutwo::ComputeMaxChannelScale(colIn.rgb);
-    col.rgb *= scale;
+  // soft clip, vanilla strength and vanilla domain. This is a grade, not a
+  // second compression stage: it stays on [0,1] values and the divide below
+  // restores the HDR ratio, so it never needs to be extended.
+  col.xyz = softclip(col.xyz, SoftClipStrength);
 
-    col.xyz = renodx::color::srgb::EncodeSafe(col.xyz);
-    col.xyz = col.rgb * (31.0 / 32.0) + (0.5 / 32.0);
-    col.xyz = t1.SampleLevel(s1_s, col.rgb, 0).rgb;
-    col.xyz = renodx::color::srgb::DecodeSafe(col.xyz);
+  // saturation by Y (vanilla)
+  float luma = saturate(VanillaLuma(col.xyz));
+  col.xyz = lerp(luma, col.xyz, Saturation);
 
-    col.rgb = col.rgb / scale;
-
-    // better white balance
-    col.xyz = (abs(WhiteTemperatureK - 6500.f) > 0.5f)
-                  ? AdaptBT709Kelvin(col.xyz, WhiteTemperatureK)
-                  : col.xyz;
-
-    // tonemap
-    col.xyz = softclipExtended(col.xyz, SoftClipStrength);
-
-    renodx::color::grade::Config cg_config = renodx::color::grade::config::Create();
-    cg_config.exposure = RENODX_TONE_MAP_EXPOSURE;
-    cg_config.highlights = RENODX_TONE_MAP_HIGHLIGHTS;
-    cg_config.shadows = RENODX_TONE_MAP_SHADOWS;
-    cg_config.contrast = RENODX_TONE_MAP_CONTRAST;
-    cg_config.flare = 0.10f * pow(RENODX_TONE_MAP_FLARE, 10.f);
-    cg_config.saturation = RENODX_TONE_MAP_SATURATION;
-    cg_config.dechroma = RENODX_TONE_MAP_BLOWOUT;
-    cg_config.blowout = -1.f * (RENODX_TONE_MAP_HIGHLIGHT_SATURATION - 1.f);
-    cg_config.hue_correction_strength = 0.f;
-    col.xyz = renodx::color::grade::config::ApplyUserColorGrading(col.xyz, cg_config);
-
-    col.xyz = anchoredCInfinityShoulder(col.xyz, RENODX_PEAK_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS, 0.18f, 1.5f);
-
-    // saturation by oklab (not perfect but better than vanilla)
-    float3 oklab = renodx::color::oklab::from::BT709(col.xyz);
-    oklab.yz *= saturate(Saturation);
-    col.xyz = renodx::color::bt709::from::OkLab(oklab);
-  }
+  // back out of the LUT domain
+  col.rgb = renodx::math::DivideSafe(col.rgb, scale.xxx, col.rgb);
 
   // letterbox / pillarbox mask
   bool outside = (abs(v1.w) > LetterboxHalfHeight) || (abs(v1.z) > LetterboxHalfWidth);
   o0.xyz = (LetterboxEnable > 0.0) ? (outside ? 0.0 : col.xyz) : col.xyz;
-  // No encode here. The resource upgrade redirects this target from
-  // r8g8b8a8_unorm_srgb to an r16g16b16a16_float clone, and float has no sRGB
-  // encode, so the hardware no longer performs the encode vanilla relied on.
-  // Writing linear keeps this pass consistent with the vanilla shader it
-  // replaces, which also writes linear, and lets the swapchain proxy use one
-  // decoding setting regardless of whether the replacements are enabled.
-  // Confirmed from ReShade.log: every replaced pass binds
-  // view_fmt=0xa (R16G16B16A16_FLOAT) 2560x1440 with clone=1.
+  // Linear out. The resource upgrade redirects this target to an
+  // r16g16b16a16_float clone, and float has no sRGB encode, so nothing
+  // downstream would undo an encode performed here.
 }

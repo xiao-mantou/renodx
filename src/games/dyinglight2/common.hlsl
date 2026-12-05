@@ -30,118 +30,88 @@ float3 softclip(float3 color, float strength) {
     return lerp(color, clipped, strength);
 }
 
-float3 softclipExtended(float3 color, float strength) {
-    const float pivot = 0.18;
-
-    // curve, evaluated only up to the pivot
-    float3 c = min(color, pivot);
-    float3 clipped = saturate(c);
-    clipped = lerp(c, clipped * clipped * (3.0 - 2.0 * clipped), strength);
-
-    // tangent slope at the pivot, analytic
-    float slope = lerp(1.0, 6.0 * pivot * (1.0 - pivot), strength);
-
-    return clipped + slope * max(color - pivot, 0.0);
+// The original 0x268BAB6D weights luminance with these exact constants. BT709's
+// 0.2126/0.7152/0.0722 differ in the fourth decimal, which is enough to break a
+// pixel-exact vanilla comparison, so keep the vanilla numbers.
+float VanillaLuma(float3 color) {
+  return dot(color, float3(0.2125f, 0.7154f, 0.0721f));
 }
 
-// from Musa Haji
-float3 anchoredCInfinityShoulder(float3 color, float3 peak, float3 anchor, float compressionStrength) {
-  float3 shoulderRange = peak - anchor;
-  float3 distanceFromAnchor = max(color - anchor, 0.f);
-  float3 flatWeight = exp2(-renodx::math::DivideSafe(shoulderRange, compressionStrength * distanceFromAnchor));
-  float3 responseDenominator = mad(distanceFromAnchor, flatWeight, shoulderRange);
-  return mad(shoulderRange, renodx::math::DivideSafe(distanceFromAnchor, responseDenominator, 0.f.xxx), color - distanceFromAnchor);
+// ---------------------------------------------------------------------------
+// extended-vanilla curve
+//
+// Skill reference: handle-sdr-tonemap-lut, strategy `extended-vanilla`
+// ("preserve an analytic vanilla curve shape above SDR range"), with the pivot
+// taken from Step 5, "prefer analytic second-derivative inflection".
+//
+// 0x3E36DA5B's display transform is written out in full in the shader, so the
+// shape is analytic and nothing has to be sampled or hardcoded:
+//
+//   V(x) = (A x + B) x / (x (C x + D) + E)
+//
+// with A..D = cb0[0].xyzw and E = cb0[1].x. Both derivatives are closed form,
+// which is why the inflection can be solved instead of guessed.
+// ---------------------------------------------------------------------------
+
+float3 VanillaCurve(float3 x, float A, float B, float C, float D, float E) {
+  float3 numerator = (A * x + B) * x;
+  float3 denominator = x * (C * x + D) + E;
+  return numerator / denominator;
 }
 
-static const float3x3 BT709_TO_XYZ_MAT = float3x3(
-		0.4123907993f, 0.3575843394f, 0.1804807884f,
-		0.2126390059f, 0.7151686788f, 0.0721923154f,
-		0.0193308187f, 0.1191947798f, 0.9505321522f);
-
-static const float3x3 XYZ_TO_BT709_MAT = float3x3(
-		3.2409699419f, -1.5373831776f, -0.4986107603f,
-		-0.9692436363f, 1.8759675015f, 0.0415550574f,
-		0.0556300797f, -0.2039769589f, 1.0569715142f);
-
-float3 XyYToXYZ(float3 xyY) {
-	const float safe_y = max(xyY.y, 1e-5f);
-	return float3(
-			xyY.x / safe_y * xyY.z,
-			xyY.z,
-			(1.f - xyY.x - xyY.y) / safe_y * xyY.z);
+// V'(x) = (k x^2 + 2AE x + BE) / (C x^2 + D x + E)^2, k = AD - BC
+float3 VanillaCurveSlope(float3 x, float A, float B, float C, float D, float E) {
+  const float k = A * D - B * C;
+  const float3 denominator = x * (C * x + D) + E;
+  return (k * x * x + (2.f * A * E) * x + (B * E)) / (denominator * denominator);
 }
 
-float2 KelvinToKrystek1985UCSXY(float kelvin) {
-	kelvin = clamp(kelvin, 1000.f, 15000.f);
-
-	const float kelvin_squared = kelvin * kelvin;
-	const float u = (0.860117757f + 1.54118254e-4f * kelvin + 1.28641212e-7f * kelvin_squared)
-									/ (1.f + 8.42420235e-4f * kelvin + 7.08145163e-7f * kelvin_squared);
-	const float v = (0.317398726f + 4.22806245e-5f * kelvin + 4.20481691e-8f * kelvin_squared)
-									/ (1.f - 2.89741816e-5f * kelvin + 1.61456053e-7f * kelvin_squared);
-
-	const float d = 1.f / (2.f * u - 8.f * v + 4.f);
-	return float2(3.f * u * d, 2.f * v * d);
+// Sign of V''(x). The (positive) denominator W^3 is dropped, so this is V''
+// times a positive scalar:
+//   V'' = ( -Ck x^3 - 3CAE x^2 + (kE - AED - 2CBE) x + E(AE - BD) ) / W^3
+float VanillaCurveCurvatureSign(float x, float A, float B, float C, float D, float E) {
+  const float k = A * D - B * C;
+  const float x2 = x * x;
+  return -C * k * x2 * x
+         - 3.f * C * A * E * x2
+         + (k * E - A * E * D - 2.f * C * B * E) * x
+         + E * (A * E - B * D);
 }
 
-float2 KelvinToCIEJudd1964IlluminantDXY(float temperature) {
-	temperature = clamp(temperature, 4000.f, 25000.f);
-
-	const float x_d = temperature <= 7000.f
-												? (-4.6070e9f / (temperature * temperature * temperature))
-															+ (2.9678e6f / (temperature * temperature))
-															+ (99.11f / temperature)
-															+ 0.244063f
-												: (-2.0064e9f / (temperature * temperature * temperature))
-															+ (1.9018e6f / (temperature * temperature))
-															+ (247.48f / temperature)
-															+ 0.237040f;
-	const float y_d = (-3.f * x_d * x_d) + (2.87f * x_d) - 0.275f;
-	return float2(x_d, y_d);
+// Peak velocity point, i.e. the positive root of V''. This curve family has at
+// most one sign change above zero, so a bracketed bisection is exact and cannot
+// diverge the way Newton can when cb0 carries unusual constants. 18 steps puts
+// the result far below one 8-bit step.
+float VanillaCurveInflection(float A, float B, float C, float D, float E) {
+  if (VanillaCurveCurvatureSign(0.f, A, B, C, D, E) <= 0.f) {
+    return 0.f;  // concave from the origin: no toe to preserve, extend from zero
+  }
+  float low = 0.f;
+  float high = 2.f;
+  if (VanillaCurveCurvatureSign(high, A, B, C, D, E) > 0.f) return high;
+  [unroll]
+  for (int i = 0; i < 18; ++i) {
+    const float mid = 0.5f * (low + high);
+    if (VanillaCurveCurvatureSign(mid, A, B, C, D, E) > 0.f) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return 0.5f * (low + high);
 }
 
-float3 KelvinToWhiteXYZ(float kelvin, bool daylight_method) {
-	const float2 xy = daylight_method
-												? KelvinToCIEJudd1964IlluminantDXY(kelvin)
-												: KelvinToKrystek1985UCSXY(kelvin);
-	return XyYToXYZ(float3(xy, 1.f));
-}
-
-float3x3 ChromaticAdaptationMatrix(float3 source_white_xyz, float3 destination_white_xyz) {
-	const float3x3 bradford = float3x3(
-			0.8951f, 0.2664f, -0.1614f,
-			-0.7502f, 1.7135f, 0.0367f,
-			0.0389f, -0.0685f, 1.0296f);
-
-	const float3x3 bradford_inverse = float3x3(
-			0.9869929f, -0.1470543f, 0.1599627f,
-			0.4323053f, 0.5183603f, 0.0492912f,
-			-0.0085287f, 0.0400428f, 0.9684867f);
-
-	const float3 source_lms = mul(bradford, source_white_xyz);
-	const float3 destination_lms = mul(bradford, destination_white_xyz);
-	const float3 scale = destination_lms / max(source_lms, 1e-5f);
-
-	const float3x3 scale_matrix = float3x3(
-			scale.x, 0.f, 0.f,
-			0.f, scale.y, 0.f,
-			0.f, 0.f, scale.z);
-
-	return mul(bradford_inverse, mul(scale_matrix, bradford));
-}
-
-float3 AdaptXYZKelvin(float3 xyz_color, float source_kelvin, float destination_kelvin, bool daylight_method) {
-	const float3 source_white_xyz = KelvinToWhiteXYZ(source_kelvin, daylight_method);
-	const float3 destination_white_xyz = KelvinToWhiteXYZ(destination_kelvin, daylight_method);
-	return mul(ChromaticAdaptationMatrix(source_white_xyz, destination_white_xyz), xyz_color);
-}
-
-float3 AdaptBT709Kelvin(float3 bt709_color, float source_kelvin, float destination_kelvin, bool daylight_method) {
-	float3 xyz_color = mul(BT709_TO_XYZ_MAT, bt709_color);
-	xyz_color = AdaptXYZKelvin(xyz_color, source_kelvin, destination_kelvin, daylight_method);
-	return mul(XYZ_TO_BT709_MAT, xyz_color);
-}
-
-float3 AdaptBT709Kelvin(float3 bt709_color, float destination_kelvin) {
-	return AdaptBT709Kelvin(bt709_color, 6500.f, destination_kelvin, false);
+// Identical to the original curve up to the inflection, tangent line above it.
+// C1 continuous by construction, so there is no seam, and it grows without
+// bound instead of asymptoting to A/C.
+float3 VanillaCurveExtended(float3 x, float A, float B, float C, float D, float E) {
+  const float pivot = VanillaCurveInflection(A, B, C, D, E);
+  const float3 pivot3 = float3(pivot, pivot, pivot);
+  const float3 anchor = VanillaCurve(pivot3, A, B, C, D, E);
+  const float3 slope = VanillaCurveSlope(pivot3, A, B, C, D, E);
+  // Branchless select. At x == pivot the two sides agree exactly, so the
+  // transition is continuous as well as C1.
+  const float3 curve = VanillaCurve(x, A, B, C, D, E);
+  const float3 extension = anchor + slope * (x - pivot3);
+  return lerp(curve, extension, step(pivot3, x));
 }

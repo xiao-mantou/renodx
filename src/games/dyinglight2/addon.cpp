@@ -68,7 +68,7 @@ renodx::utils::settings::Settings settings = {
         .can_reset = true,
         .label = "Tone Mapper",
         .section = "Tone Mapping",
-        .tooltip = "Vanilla keeps the game's own curve, including its saturate, so the image is identical to the game and tops out at Game Brightness. Vanilla+ swaps that for an unbounded extended curve and expands to Peak/Game, which is what produces real HDR highlights. The container supports it: ReShade.log confirms every replaced pass writes an R16G16B16A16_FLOAT clone, so values above 1.0 survive to the proxy. Set Peak Brightness to your display's measured peak first, or highlights above it will hard clip to white and read as blown out.",
+        .tooltip = "Vanilla reproduces the game's own curve expression for expression, saturate included, so it is the reference to compare against. Vanilla+ keeps that curve up to its analytic inflection point (the positive root of its second derivative, solved from the curve constants in cb0, not a guessed pivot) and continues it with the tangent line, so highlights stop being compressed toward the curve's asymptote. The 3D LUT is still sampled in its own display-referred domain via max-channel normalisation and reconstructed afterwards, and the soft clip stays a grade on [0,1] values rather than becoming a second compression stage. Nothing compresses the released range yet, so set Peak Brightness to your display's measured peak or highlights will hard clip to white.",
         .labels = {"Vanilla", "Vanilla+"},
     },
     new renodx::utils::settings::Setting{
