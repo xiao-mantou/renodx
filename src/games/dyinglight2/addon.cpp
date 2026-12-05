@@ -57,7 +57,7 @@ float dl2_log_render_targets = 1.f;
 float dl2_disable_core_shader = 0.f;
 
 std::atomic<uint32_t> dl2_render_target_probe_count = 0;
-constexpr uint32_t DL2_RENDER_TARGET_PROBE_LIMIT = 24;
+constexpr uint32_t DL2_RENDER_TARGET_PROBE_LIMIT = 48;
 
 renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
@@ -277,6 +277,11 @@ void OnPresetOff() {
 }
 
 void OnInitDevice(reshade::api::device* device) {
+  // Each device gets its own probe budget. DL2 creates a dummy DX11 device
+  // first, then the real DX12 one; without this reset the dummy would consume
+  // the whole budget before DX12 resources are created.
+  dl2_render_target_probe_count.store(0, std::memory_order_relaxed);
+
   if (device->get_api() == reshade::api::device_api::d3d11) {
     renodx::mods::shader::expected_constant_buffer_space = 0;
         renodx::mods::swapchain::v2::expected_constant_buffer_space = 0;
@@ -331,7 +336,9 @@ void OnInitDl2RenderTargetProbe(
     reshade::api::resource_usage /*initial_state*/,
     reshade::api::resource resource) {
   if (dl2_log_render_targets < 0.5f) return;
-  if (device == nullptr || device->get_api() != reshade::api::device_api::d3d11) return;
+  if (device == nullptr) return;
+  // Probe both APIs. The scene chain formats may differ between DX11 and DX12,
+  // and the upgrade rules have to be written against the DX12 ones too.
   if (desc.type != reshade::api::resource_type::texture_2d) return;
   if (!renodx::utils::bitwise::HasAnyFlag(desc.usage, reshade::api::resource_usage::render_target)) return;
   if (desc.texture.width < 1024 || desc.texture.height < 512) return;
@@ -341,6 +348,7 @@ void OnInitDl2RenderTargetProbe(
 
   std::stringstream stream;
   stream << "[RenoDX] DL2 render target #" << index
+         << " api=" << (device->get_api() == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12")
          << ": format=" << desc.texture.format
          << ", " << desc.texture.width << "x" << desc.texture.height
          << ", levels=" << desc.texture.levels
