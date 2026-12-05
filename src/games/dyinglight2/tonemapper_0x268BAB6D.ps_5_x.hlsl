@@ -11,63 +11,91 @@ cbuffer cb0 : register(b0)
   float4 cb0[2];
 }
 
-#define LetterboxHalfWidth   cb0[0].x
-#define LetterboxHalfHeight  cb0[0].y
-#define LetterboxEnable      cb0[0].z
-#define SoftClipStrength     cb0[0].w
-#define Saturation           cb0[1].x
-#define WhiteTemperatureK    cb0[1].y
-
 void main(
   float4 v0 : SV_POSITION0,
   float4 v1 : TEXCOORD0,
   out float4 o0 : SV_TARGET0)
 {
-  float4 col = t0.SampleLevel(s0_s, v1.xy, 0);
-  o0.w = col.w;
-  const float4 colIn = col;
+  const float LetterboxHalfWidth = cb0[0].x;
+  const float LetterboxHalfHeight = cb0[0].y;
+  const float LetterboxEnable = cb0[0].z;
+  const float SoftClipStrength = cb0[0].w;
+  const float Saturation = cb0[1].x;
+  const float WhiteTemperatureK = cb0[1].y;
 
-  // The 3D LUT is display referred: vanilla feeds it the output of the tone
-  // mapper, which is already in [0,1]. 0x3E36DA5B no longer clips in HDR mode,
-  // so the signal has to be brought into that domain first, sampled, then
-  // reconstructed. ComputeMaxChannelScale is the repo's N2 normaliser
-  // (tonemap/neutwo.hlsl) and is the helper the wobblylife reference uses for
-  // this exact job.
+  const float4 source = t0.SampleLevel(s0_s, v1.xy, 0);
+  o0.w = source.w;
+
+  // The 3D LUT is display referred: the game feeds it the tone mapper's output,
+  // which is already in [0,1]. 0x3E36DA5B stops clipping in HDR mode, so the
+  // signal has to be compressed into that domain, sampled, and reconstructed.
   //
-  // In vanilla mode scale is 1, which makes the multiply and the divide below
-  // exact no-ops, so both paths run identical grade math.
+  // Bridge: n2-max-channel, the skill's Preferred class for "HDR must be
+  // compressed through an SDR LUT while preserving peak/max-channel ratio"
+  // (handle-sdr-tonemap-lut, Step 8). The implementation is the repo's N2
+  // max-channel scale, which is what the wobblylife reference the skill cites
+  // for this bridge uses as well.
+  //
+  // In vanilla mode the scale is exactly 1, so the multiply and the divide
+  // below are exact no-ops and both modes run identical grade math.
   const float scale = (RENODX_TONE_MAP_TYPE == 0.f)
                           ? 1.f
-                          : renodx::tonemap::neutwo::ComputeMaxChannelScale(colIn.rgb);
-  col.rgb *= scale;
+                          : renodx::tonemap::neutwo::ComputeMaxChannelScale(source.rgb);
+  float3 color = source.rgb * scale;
 
-  // lut, exact vanilla addressing: sRGB encode, half-texel offset, sample, decode
-  col.xyz = renodx::color::srgb::EncodeSafe(col.xyz);
-  col.xyz = col.rgb * (31.0 / 32.0) + (0.5 / 32.0);
-  col.xyz = t1.SampleLevel(s1_s, col.rgb, 0).rgb;
-  col.xyz = renodx::color::srgb::DecodeSafe(col.xyz);
+  // ---- vanilla grade, transcribed from the dump -------------------------
+  // dump/0x268BAB6D.ps_5_0.hlsl:31-78, operation order preserved so the
+  // vanilla path is bit-identical rather than merely algebraically equal.
 
-  // luminance-preserving white balance (vanilla)
-  float3 whiteBalance = BlackbodyTint(WhiteTemperatureK);
-  float3 tinted = col.xyz * whiteBalance;
-  tinted *= VanillaLuma(col.xyz) / max(1e-4, VanillaLuma(tinted));
-  col.xyz = (WhiteTemperatureK != 6500.0) ? tinted : col.xyz;
+  const float3 tint = VanillaWhiteBalanceTint(WhiteTemperatureK);
 
-  // soft clip, vanilla strength and vanilla domain. This is a grade, not a
-  // second compression stage: it stays on [0,1] values and the divide below
-  // restores the HDR ratio, so it never needs to be extended.
-  col.xyz = softclip(col.xyz, SoftClipStrength);
+  // lines 46-53: sRGB encode, written the way the dump writes it
+  {
+    const float3 high = exp2(0.416666657f * log2(abs(color)));
+    const float3 high_scaled = high * 1.05499995f + (-0.0549999997f);
+    const float3 low = 12.9200001f * color;
+    color = (0.00313080009f >= color) ? low : high_scaled;
+  }
 
-  // saturation by Y (vanilla)
-  float luma = saturate(VanillaLuma(col.xyz));
-  col.xyz = lerp(luma, col.xyz, Saturation);
+  // line 54: half-texel centred LUT address, 31/32 + 0.5/32
+  color = color * 0.96875f + 0.015625f;
+  color = t1.SampleLevel(s1_s, color, 0).xyz;
 
-  // back out of the LUT domain
-  col.rgb = renodx::math::DivideSafe(col.rgb, scale.xxx, col.rgb);
+  // lines 56-62: sRGB decode
+  {
+    const float3 high = exp2(2.4000001f * log2(abs(color * 0.947867274f + 0.0521326996f)));
+    const float3 low = 0.0773993805f * color;
+    color = (0.0404499993f >= color) ? low : high;
+  }
 
-  // letterbox / pillarbox mask
-  bool outside = (abs(v1.w) > LetterboxHalfHeight) || (abs(v1.z) > LetterboxHalfWidth);
-  o0.xyz = (LetterboxEnable > 0.0) ? (outside ? 0.0 : col.xyz) : col.xyz;
+  // lines 63-70: luminance-preserving white balance
+  {
+    const float3 tinted = color * tint;
+    const float3 balanced = tinted * (VanillaWhiteBalanceLuma(color)
+                                      / max(9.99999975e-005f, VanillaWhiteBalanceLuma(tinted)));
+    color = (WhiteTemperatureK != 6500.f) ? balanced : color;
+  }
+
+  // lines 71-75: soft clip. This is a grade, not a compression stage: it runs
+  // on the LUT domain value and the divide below restores the HDR ratio, so it
+  // never has to be extended.
+  color = VanillaSoftClip(color, SoftClipStrength);
+
+  // lines 76-78: saturation by Y
+  {
+    const float luma = saturate(VanillaSaturationLuma(color));
+    color = Saturation * (color - luma) + luma;
+  }
+
+  // ---- back out of the LUT domain ---------------------------------------
+  color = renodx::math::DivideSafe(color, scale.xxx, color);
+
+  // lines 79-83: letterbox / pillarbox mask
+  {
+    const bool outside = (LetterboxHalfWidth < abs(v1.z)) || (LetterboxHalfHeight < abs(v1.w));
+    o0.xyz = (0 < LetterboxEnable) ? (outside ? 0.f : color) : color;
+  }
+
   // Linear out. The resource upgrade redirects this target to an
   // r16g16b16a16_float clone, and float has no sRGB encode, so nothing
   // downstream would undo an encode performed here.

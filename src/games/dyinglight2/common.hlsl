@@ -1,40 +1,63 @@
 #include "./shared.h"
 
-// Neil Bartlett / Tanner Helland blackbody approximation (vanilla white balance)
-float3 BlackbodyTint(float kelvin)
-{
-  float3 c;
-  if (kelvin <= 6500.0)
-  {
-    c.r = 1.0;
-    c.g = -2902.19556 / (kelvin + 1669.58032) + 1.33026743;
-    c.b = -8257.79980 / (kelvin + 2575.28271) + 1.89937544;
-  }
-  else
-  {
-    c.r =  1745.04248 / (kelvin - 2666.34741) + 0.509953916;
-    c.g =  1216.61682 / (kelvin - 2173.10132) + 0.703812003;
-    c.b = -8257.79980 / (kelvin + 2575.28271) + 1.89937544;
-  }
-  c = saturate(c);
+// ---------------------------------------------------------------------------
+// Vanilla transcriptions
+//
+// Each function below is transcribed from the decompiled original in
+// renodx-dev/dump, in the same operation order, so the result is bit-identical
+// rather than merely algebraically equal. Source line numbers are cited so the
+// transcription can be re-checked against a fresh dump.
+// ---------------------------------------------------------------------------
 
-  // below 1000K the tint is faded back out to neutral
-  float fade = saturate(-0.001 * (kelvin - 1000.0));
-  fade = fade * fade * (3.0 - 2.0 * fade);
-  return lerp(c, 1.0, fade);
+// dump/0x268BAB6D.ps_5_0.hlsl:31-44
+// White balance tint plus the sub-1000K fade back to neutral.
+float3 VanillaWhiteBalanceTint(float kelvin) {
+  float3 tint;
+  if (6500.f >= kelvin) {  // r0.y = cmp(6500 >= cb0[1].y)
+    // r1 = kelvin + (0, 1669.58032, 2575.28271)
+    // r2 = (0, -2902.19556, -8257.7998)
+    // base = (1, 1.33026743, 1.89937544)
+    tint.r = 1.f;  // 0 / kelvin is exactly 0, so this reduces to base.r
+    tint.g = -2902.19556f / (kelvin + 1669.58032f) + 1.33026743f;
+    tint.b = -8257.79980f / (kelvin + 2575.28271f) + 1.89937544f;
+  } else {
+    // r1 = kelvin + (-2666.34741, -2173.10132, 2575.28271)
+    // r2 = (1745.04248, 1216.61682, -8257.7998)
+    // base = (0.509953916, 0.703812003, 1.89937544)
+    tint.r = 1745.04248f / (kelvin - 2666.34741f) + 0.509953916f;
+    tint.g = 1216.61682f / (kelvin - 2173.10132f) + 0.703812003f;
+    tint.b = -8257.79980f / (kelvin + 2575.28271f) + 1.89937544f;
+  }
+  tint = saturate(tint);
+
+  // r0.x = saturate(-0.001 * (cb0[1].y - 1000))
+  // r0.y = r0.x * -2 + 3
+  // r0.x = r0.y * (r0.x * r0.x)
+  // r0.xyz = r0.x * (1 - tint) + tint
+  const float fade_in = saturate(-0.001f * (kelvin - 1000.f));
+  const float fade = (fade_in * -2.f + 3.f) * (fade_in * fade_in);
+  return tint + fade * (1.f - tint);
 }
 
-float3 softclip(float3 color, float strength) {
-    float3 clipped = saturate(color);
-    clipped = clipped * clipped * (3.0 - 2.0 * clipped);
-    return lerp(color, clipped, strength);
+// dump/0x268BAB6D.ps_5_0.hlsl:71-75
+// r1 = saturate(r0); r2 = r1 * -2 + 3; r1 = r1 * r1
+// r1 = r2 * r1 + -r0; r0 = cb0[0].w * r1 + r0
+float3 VanillaSoftClip(float3 color, float strength) {
+  const float3 clipped = saturate(color);
+  const float3 curve = (clipped * -2.f + 3.f) * (clipped * clipped) + (-color);
+  return strength * curve + color;
 }
 
-// The original 0x268BAB6D weights luminance with these exact constants. BT709's
-// 0.2126/0.7152/0.0722 differ in the fourth decimal, which is enough to break a
-// pixel-exact vanilla comparison, so keep the vanilla numbers.
-float VanillaLuma(float3 color) {
-  return dot(color, float3(0.2125f, 0.7154f, 0.0721f));
+// The dump uses two different luma weight sets and they are not
+// interchangeable. Lines 64/66 weight with the rounded BT709 constants, line 76
+// with a slightly different set. Sharing one helper for both breaks
+// bit-exactness, so both are transcribed separately.
+float VanillaWhiteBalanceLuma(float3 color) {  // line 64, 66
+  return dot(color, float3(0.212599993f, 0.715200007f, 0.0722000003f));
+}
+
+float VanillaSaturationLuma(float3 color) {  // line 76
+  return dot(color, float3(0.212500006f, 0.715399981f, 0.0720999986f));
 }
 
 // ---------------------------------------------------------------------------

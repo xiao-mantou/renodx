@@ -3,7 +3,7 @@ name: DL2 TGH
 on:
   workflow_dispatch:
   push:
-    branches: [DL2-TGH]
+    branches: [DL2-TGH, dl2-rewrite]
 
 jobs:
   build:
