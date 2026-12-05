@@ -1117,7 +1117,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
           .index = -1,
           .ignore_size = true,
           .use_resource_view_cloning = true,
-          .use_resource_view_hot_swap = false,
+          .use_resource_view_hot_swap = true,
           .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
           .usage_include = reshade::api::resource_usage::render_target,
       });
