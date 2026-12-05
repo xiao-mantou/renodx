@@ -310,11 +310,11 @@ void ConfigureDl2Dx11ResourceUpgrades(reshade::api::device* device) {
     return;
   }
 
-  // The three typeless rules are already size-independent; only their slot
-  // index selects the target. Keep the UNORM rules strict: relaxing them
-  // matches every RGBA8 UNORM render target at any size, including the deferred
-  // albedo/normal targets, which then get an FP16 clone the lighting resolve
-  // never sees. That is the "white untextured model" regression.
+  // The RGB10A2 rule is already size-independent and matches by format, not by
+  // slot. Keep the UNORM rules strict: relaxing them matches every RGBA8 UNORM
+  // render target at any size, including the deferred albedo/normal targets,
+  // which then get an FP16 clone the lighting resolve never sees. That is the
+  // "white untextured model" regression.
   auto dx11_resource_upgrade_infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
   if (dx11_resource_upgrade_infos.empty()) return;
   renodx::utils::resource::upgrade::SetUpgradeInfos(device, dx11_resource_upgrade_infos);
@@ -1097,32 +1097,30 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             .pixel_shader = __swap_chain_proxy_pixel_shader_dx12}},
       };
 
-      // The typeless scene targets are selected by render-target SLOT, not by
-      // size. Our previous single rule had index == -1 and ignore_size == false,
-      // and in DX12 it matched nothing at all: every "upgrading" line in
-      // ReShade.log was a back buffer view, so the 0x3E -> 0x268 chain stayed
-      // RGBA8 and lost all HDR headroom.
+      // 0x268BAB6D writes into an r10g10b10a2_typeless target. A UNORM view of
+      // that resource clips at 1.0, so the extended range produced by 0x3E36DA5B
+      // dies immediately after the LUT pass and the proxy only ever sees SDR.
       //
-      // codex/dl2-hdr-next derives the slot set from video.scr. With
-      // Upscaler(1) (the setting in this install) it auto-selects mode 0, whose
-      // typeless candidate mask is slots 4, 5 and 7. Mode 32 (Upscaler(2) with
-      // Upscaling(1)) would use 0 and 1 instead.
-      for (const int32_t scene_target_index : {4, 5, 7}) {
-        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-            .old_format = reshade::api::format::r8g8b8a8_typeless,
-            .new_format = reshade::api::format::r16g16b16a16_float,
-            .index = scene_target_index,
-            // The slot already selects which render target this is. Requiring
-            // the dimensions to equal the back buffer as well is what made all
-            // three rules match nothing in DX12: DL2 renders its scene chain at
-            // an internal resolution that differs from the presentation size.
-            .ignore_size = true,
-            .use_resource_view_cloning = true,
-            .use_resource_view_hot_swap = false,
-            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-            .usage_include = reshade::api::resource_usage::render_target,
-        });
-      }
+      // The DX12 render target probe confirms two such targets at 2560x1440
+      // (slots 5 and 27) and none of them is a back buffer: back buffer views
+      // take the separate OnCreateResourceView(back buffer view) path driven by
+      // swap_chain_clone_info, so this rule cannot change presentation format.
+      //
+      // Match by FORMAT, not by slot. DL2's render target order varies with the
+      // upscaler mode; codex needs a whole 0..33 test matrix of slot masks to
+      // cope with that. With index == -1 every matching resource is cloned, so
+      // the rule stays correct when the order changes. ignore_size is on for
+      // the same reason: DL2 renders its scene chain at its own resolution.
+      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+          .old_format = reshade::api::format::r10g10b10a2_typeless,
+          .new_format = reshade::api::format::r16g16b16a16_float,
+          .index = -1,
+          .ignore_size = true,
+          .use_resource_view_cloning = true,
+          .use_resource_view_hot_swap = false,
+          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+          .usage_include = reshade::api::resource_usage::render_target,
+      });
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
