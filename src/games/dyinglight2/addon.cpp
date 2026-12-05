@@ -305,22 +305,18 @@ void ConfigureDl2Dx11ResourceUpgrades(reshade::api::device* device) {
     return;
   }
 
-  // Relax size matching on the three typed-by-slot r8g8b8a8_typeless rules.
-  // Never relax the UNORM rules: doing so matches every RGBA8 UNORM render
-  // target at any size, including the deferred albedo/normal targets, which
-  // then get an FP16 clone the lighting resolve never sees. That is the
-  // "white untextured model" regression.
+  // The three typeless rules are already size-independent; only their slot
+  // index selects the target. Keep the UNORM rules strict: relaxing them
+  // matches every RGBA8 UNORM render target at any size, including the deferred
+  // albedo/normal targets, which then get an FP16 clone the lighting resolve
+  // never sees. That is the "white untextured model" regression.
   auto dx11_resource_upgrade_infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
   if (dx11_resource_upgrade_infos.empty()) return;
-  const auto relaxed_entries = std::min<size_t>(dx11_resource_upgrade_infos.size(), 3);
-  for (size_t i = 0; i < relaxed_entries; ++i) {
-    dx11_resource_upgrade_infos[i].ignore_size = true;
-  }
   renodx::utils::resource::upgrade::SetUpgradeInfos(device, dx11_resource_upgrade_infos);
 
   std::stringstream stream;
-  stream << "[RenoDX] DL2 DX11 resource upgrades: size-independent matching for "
-         << relaxed_entries << "/" << dx11_resource_upgrade_infos.size() << " RGBA8 targets.";
+  stream << "[RenoDX] DL2 DX11 resource upgrades: "
+         << dx11_resource_upgrade_infos.size() << " rules (typeless by slot, UNORM strict).";
   reshade::log::message(reshade::log::level::info, stream.str().c_str());
 }
 
@@ -1108,7 +1104,11 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             .old_format = reshade::api::format::r8g8b8a8_typeless,
             .new_format = reshade::api::format::r16g16b16a16_float,
             .index = scene_target_index,
-            .ignore_size = false,
+            // The slot already selects which render target this is. Requiring
+            // the dimensions to equal the back buffer as well is what made all
+            // three rules match nothing in DX12: DL2 renders its scene chain at
+            // an internal resolution that differs from the presentation size.
+            .ignore_size = true,
             .use_resource_view_cloning = true,
             .use_resource_view_hot_swap = false,
             .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
