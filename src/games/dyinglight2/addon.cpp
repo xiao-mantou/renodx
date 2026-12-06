@@ -1181,11 +1181,23 @@ void OnDestroyDl2Dx11AuditSwapchain(reshade::api::swapchain* /*swapchain*/, bool
 // (source=one_minus_dest_color, dest=one). Once 3E_RT is upgraded to FP16
 // and 0x3E36DA5B outputs >1.0, (1 - dest) becomes negative and turns highlights
 // purple/inverted. Switch those pipelines to safe additive (one + one).
+static std::mutex dl2_blend_mutex;
+static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_blend_replacement_pipelines;
+
+// 0x80C96448 blends Bloom onto 3E_RT using hardware Screen blend
+// (source=one_minus_dest_color, dest=one). Once 3E_RT is FP16 and >1.0,
+// (1 - dest) becomes negative and crushes lights / turns highlights purple.
+// Patch in-place in create_pipeline, with an init_pipeline + bind_pipeline
+// fallback in case DX12 loads the PSO from an ID3D12PipelineLibrary cache.
 bool OnCreateDl2Pipeline(
     reshade::api::device* /*device*/,
     reshade::api::pipeline_layout /*layout*/,
     uint32_t subobject_count,
     const reshade::api::pipeline_subobject* subobjects) {
+  static std::atomic_bool logged_first_call = false;
+  if (!logged_first_call.exchange(true, std::memory_order_relaxed)) {
+    reshade::log::message(reshade::log::level::info, "[RenoDX] DL2 create_pipeline: active");
+  }
   if (subobjects == nullptr || subobject_count == 0) return false;
 
   uint32_t ps_hash = 0;
@@ -1221,6 +1233,110 @@ bool OnCreateDl2Pipeline(
     reshade::log::message(reshade::log::level::info, s.str().c_str());
   }
   return modified;
+}
+
+void OnInitDl2Pipeline(
+    reshade::api::device* device,
+    reshade::api::pipeline_layout layout,
+    uint32_t subobject_count,
+    const reshade::api::pipeline_subobject* subobjects,
+    reshade::api::pipeline pipeline) {
+  static thread_local bool in_init_dl2_pipeline = false;
+  if (in_init_dl2_pipeline) return;
+  if (device == nullptr || subobjects == nullptr || subobject_count == 0 || pipeline.handle == 0) return;
+
+  uint32_t ps_hash = 0;
+  const reshade::api::blend_desc* orig_blend = nullptr;
+  uint32_t blend_subobject_index = UINT32_MAX;
+  for (uint32_t i = 0; i < subobject_count; ++i) {
+    if (subobjects[i].type == reshade::api::pipeline_subobject_type::pixel_shader && subobjects[i].data != nullptr) {
+      const auto* shader = static_cast<const reshade::api::shader_desc*>(subobjects[i].data);
+      if (shader->code != nullptr && shader->code_size > 0) {
+        ps_hash = renodx::utils::hash::ComputeCRC32(
+            static_cast<const uint8_t*>(shader->code),
+            shader->code_size);
+      }
+    } else if (subobjects[i].type == reshade::api::pipeline_subobject_type::blend_state && subobjects[i].data != nullptr) {
+      orig_blend = static_cast<const reshade::api::blend_desc*>(subobjects[i].data);
+      blend_subobject_index = i;
+    }
+  }
+
+  if (orig_blend == nullptr || blend_subobject_index == UINT32_MAX) return;
+
+  reshade::api::blend_desc patched_blend = *orig_blend;
+  bool needs_patch = false;
+  for (uint32_t rt = 0; rt < 8; ++rt) {
+    if (patched_blend.blend_enable[rt]
+        && patched_blend.source_color_blend_factor[rt] == reshade::api::blend_factor::one_minus_dest_color
+        && patched_blend.dest_color_blend_factor[rt] == reshade::api::blend_factor::one) {
+      patched_blend.source_color_blend_factor[rt] = reshade::api::blend_factor::one;
+      needs_patch = true;
+    }
+  }
+  if (!needs_patch) return;
+
+  std::vector<reshade::api::pipeline_subobject> copied_subobjects(subobjects, subobjects + subobject_count);
+  copied_subobjects[blend_subobject_index].data = &patched_blend;
+
+  reshade::api::pipeline replacement = {0};
+  in_init_dl2_pipeline = true;
+  const bool created = device->create_pipeline(
+      layout,
+      static_cast<uint32_t>(copied_subobjects.size()),
+      copied_subobjects.data(),
+      &replacement);
+  in_init_dl2_pipeline = false;
+
+  if (created && replacement.handle != 0) {
+    {
+      const std::scoped_lock lock(dl2_blend_mutex);
+      dl2_blend_replacement_pipelines[pipeline.handle] = replacement.handle;
+    }
+    std::stringstream s;
+    s << "[RenoDX] DL2 init_pipeline: created additive replacement PSO for one_minus_dest_color (ps="
+      << PRINT_CRC32(ps_hash) << ")";
+    reshade::log::message(reshade::log::level::info, s.str().c_str());
+  }
+}
+
+void OnBindDl2Pipeline(
+    reshade::api::command_list* cmd_list,
+    reshade::api::pipeline_stage stages,
+    reshade::api::pipeline pipeline) {
+  static thread_local bool in_bind_dl2_pipeline = false;
+  if (in_bind_dl2_pipeline || cmd_list == nullptr || pipeline.handle == 0) return;
+  if (shader_injection.tone_map_type < 0.5f) return;
+
+  uint64_t replacement_handle = 0;
+  {
+    const std::scoped_lock lock(dl2_blend_mutex);
+    if (const auto it = dl2_blend_replacement_pipelines.find(pipeline.handle);
+        it != dl2_blend_replacement_pipelines.end()) {
+      replacement_handle = it->second;
+    }
+  }
+  if (replacement_handle == 0) return;
+
+  in_bind_dl2_pipeline = true;
+  cmd_list->bind_pipeline(stages, reshade::api::pipeline{.handle = replacement_handle});
+  in_bind_dl2_pipeline = false;
+}
+
+void OnDestroyDl2Pipeline(reshade::api::device* device, reshade::api::pipeline pipeline) {
+  if (pipeline.handle == 0) return;
+  uint64_t replacement_handle = 0;
+  {
+    const std::scoped_lock lock(dl2_blend_mutex);
+    if (const auto it = dl2_blend_replacement_pipelines.find(pipeline.handle);
+        it != dl2_blend_replacement_pipelines.end()) {
+      replacement_handle = it->second;
+      dl2_blend_replacement_pipelines.erase(it);
+    }
+  }
+  if (replacement_handle != 0 && device != nullptr) {
+    device->destroy_pipeline(reshade::api::pipeline{.handle = replacement_handle});
+  }
 }
 
 }  // namespace
@@ -1328,6 +1444,9 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::unregister_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
     reshade::unregister_event<reshade::addon_event::create_pipeline>(OnCreateDl2Pipeline);
+    reshade::unregister_event<reshade::addon_event::init_pipeline>(OnInitDl2Pipeline);
+    reshade::unregister_event<reshade::addon_event::bind_pipeline>(OnBindDl2Pipeline);
+    reshade::unregister_event<reshade::addon_event::destroy_pipeline>(OnDestroyDl2Pipeline);
   }
     renodx::mods::swapchain::v2::Use(fdw_reason, &shader_injection);
   if (fdw_reason == DLL_PROCESS_ATTACH) {
@@ -1339,6 +1458,9 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
     reshade::register_event<reshade::addon_event::create_pipeline>(OnCreateDl2Pipeline);
+    reshade::register_event<reshade::addon_event::init_pipeline>(OnInitDl2Pipeline);
+    reshade::register_event<reshade::addon_event::bind_pipeline>(OnBindDl2Pipeline);
+    reshade::register_event<reshade::addon_event::destroy_pipeline>(OnDestroyDl2Pipeline);
   }
   if (fdw_reason == DLL_PROCESS_ATTACH) {
     // Keep the DX11 resource-chain diagnostics scoped to the proven color-path
