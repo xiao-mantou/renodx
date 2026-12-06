@@ -1243,7 +1243,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // causes replacement pipelines to be built against the wrong layout.
       renodx::mods::shader::expected_constant_buffer_index = 13;
 
-      renodx::mods::swapchain::v2::SetUseHDR10(false);
+      renodx::mods::swapchain::v2::SetUseHDR10(true);
       renodx::mods::swapchain::v2::prevent_full_screen = false;
       renodx::mods::swapchain::v2::force_borderless = false;
       renodx::mods::swapchain::v2::swapchain_proxy_compatibility_mode = false;
