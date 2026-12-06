@@ -23,6 +23,7 @@
 
 #include "../../mods/shader.hpp"
 #include "../../mods/swapchain_v2.hpp"
+#include "../../utils/cross_addon.hpp"
 #include "../../utils/settings.hpp"
 #include "./shared.h"
 
@@ -325,6 +326,17 @@ void ConfigureDl2Dx11ResourceUpgrades(reshade::api::device* device) {
   reshade::log::message(reshade::log::level::info, stream.str().c_str());
 }
 
+// resource handle -> per-(api,format) creation ordinal. Filled by the RT probe
+// and read by the color-chain on_draw hook, so the shader's actual output can
+// be matched to the exact index ResourceUpgradeInfo::index needs, in the SAME
+// process the addon runs in (a devkit-mode trace is a different process and its
+// indices are not transferable).
+// cross_addon containers: these maps are written by addon event callbacks and
+// read by shader on_draw hooks, which may run on a different module's
+// allocation context. std::unordered_map/std::mutex across that boundary is UB
+// in practice (allocator mismatch + re-entrant lock during device teardown).
+static renodx::utils::cross_addon::unordered_map<uint64_t, uint32_t> dl2_rt_ordinals;
+
 // One-shot probe. The upgrade list is written against r8g8b8a8_* but nothing
 // ever matched it (ReShade.log has zero "OnCreateResource(Upgrading" lines),
 // so the scene target is created with some other format. Log the real ones
@@ -353,6 +365,7 @@ void OnInitDl2RenderTargetProbe(
   const uint32_t format_key = (device->get_api() == reshade::api::device_api::d3d11 ? 0u : 1u) * 256u
                               + static_cast<uint32_t>(desc.texture.format);
   const auto format_index = format_ordinals[format_key]++;
+  dl2_rt_ordinals[resource.handle] = format_index;
 
   std::stringstream stream;
   stream << "[RenoDX] DL2 render target #" << index
@@ -959,6 +972,22 @@ bool TryAppendDl2Dx11AdConstant(ID3D11DeviceContext* context, std::stringstream*
   return false;
 }
 
+// Current RTV per command list, used by the color-chain ordinal probe below.
+static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_current_rtv;  // cmd_list -> rtv0
+
+void OnDl2BindRenderTargets(
+    reshade::api::command_list* cmd_list,
+    uint32_t count,
+    const reshade::api::resource_view* rtvs,
+    reshade::api::resource_view /*dsv*/) {
+  if (cmd_list == nullptr) return;
+  if (count == 0 || rtvs == nullptr) {
+    dl2_current_rtv.erase(cmd_list->handle);
+    return;
+  }
+  dl2_current_rtv[cmd_list->handle] = rtvs[0].handle;
+}
+
 // One-shot "is this hash actually present in the running build" probe.
 // Logs the first draw that uses each registered hash together with the active
 // API, so a DX11-only hash list can be separated from a DX12 one without a dump.
@@ -975,9 +1004,10 @@ void InstallReplacementHitLogging() {
         const std::scoped_lock lock(hit_mutex);
         first_hit = logged_hashes.insert(shader_hash).second;
       }
-      if (!first_hit || cmd_list == nullptr || cmd_list->get_device() == nullptr) return true;
-
+      if (cmd_list == nullptr || cmd_list->get_device() == nullptr) return true;
       const auto api = cmd_list->get_device()->get_api();
+      if (!first_hit && api == reshade::api::device_api::d3d11) return true;
+
       std::stringstream stream;
       stream << "[RenoDX] DL2 replacement hit: " << PRINT_CRC32(shader_hash)
              << " api=" << (api == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12");
@@ -1014,6 +1044,42 @@ void InstallReplacementHitLogging() {
         // Let the next frame retry the constant lookup instead of losing it.
         const std::scoped_lock lock(hit_mutex);
         logged_hashes.erase(shader_hash);
+      }
+
+      // DX12: report which per-format ordinal this pass writes into. That is the
+      // exact value ResourceUpgradeInfo::index needs, captured in the same
+      // process as the addon (a devkit trace runs the game without the addon and
+      // its resource creation order does not carry over).
+      if (api != reshade::api::device_api::d3d11) {
+        uint64_t rtv_handle = 0;
+        if (const auto it = dl2_current_rtv.find(cmd_list->handle); it != dl2_current_rtv.end()) {
+          rtv_handle = it->second;
+        }
+        if (rtv_handle != 0) {
+          auto* device = cmd_list->get_device();
+          const auto view = reshade::api::resource_view{.handle = rtv_handle};
+          const auto resource = device->get_resource_from_view(view);
+          if (resource.handle != 0) {
+            const auto rdesc = device->get_resource_desc(resource);
+            const auto rviewdesc = device->get_resource_view_desc(view);
+            uint32_t ordinal = UINT32_MAX;
+            if (const auto it = dl2_rt_ordinals.find(resource.handle); it != dl2_rt_ordinals.end()) {
+              ordinal = it->second;
+            }
+            std::stringstream rt;
+            rt << "[RenoDX] DL2 DX12 color-chain target: " << PRINT_CRC32(shader_hash)
+               << " res_format=" << rdesc.texture.format
+               << " view_format=" << rviewdesc.format
+               << " size=" << rdesc.texture.width << "x" << rdesc.texture.height
+               << " fmt_index=";
+            if (ordinal == UINT32_MAX) {
+              rt << "unknown(probe did not see this resource)";
+            } else {
+              rt << ordinal;
+            }
+            reshade::log::message(reshade::log::level::info, rt.str().c_str());
+          }
+        }
       }
       return true;
     };
@@ -1112,22 +1178,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // top out at exactly 1.0, while the upstream r11g11b10_float scene target
       // reaches 6e4. The RGB10A2 targets peak at 0.99 and are not the chain.
       //
-      // DL2 creates eight r8g8b8a8_typeless render targets. The first four are
-      // GBuffer-sized and are consumed early (draw 76); the last four are the
-      // color chain created with the scene (draw 7044+). Upgrade only indices
-      // 4..7 via hot swap so albedo/normal targets keep their RGBA8 layout.
-      for (const int32_t color_chain_index : {4, 5, 6, 7}) {
-        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-            .old_format = reshade::api::format::r8g8b8a8_typeless,
-            .new_format = reshade::api::format::r16g16b16a16_float,
-            .index = color_chain_index,
-            .ignore_size = true,
-            .use_resource_view_cloning = false,
-            .use_resource_view_hot_swap = true,
-            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-            .usage_include = reshade::api::resource_usage::render_target,
-        });
-      }
+      // Disabled: index 4..7 taken from a devkit-mode trace hit GBuffer/material
+      // targets once the addon changed resource creation order (purple textured
+      // overlay + clipped highlights). Re-enable only with indices confirmed in
+      // the SAME process as the addon, via the on_draw color-chain RT probe below.
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
@@ -1165,6 +1219,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::unregister_event<reshade::addon_event::init_device>(ConfigureDl2Dx11ResourceUpgrades);
     reshade::unregister_event<reshade::addon_event::init_resource>(OnInitDl2RenderTargetProbe);
     reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
+    reshade::unregister_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
   }
     renodx::mods::swapchain::v2::Use(fdw_reason, &shader_injection);
   if (fdw_reason == DLL_PROCESS_ATTACH) {
@@ -1173,6 +1228,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::register_event<reshade::addon_event::init_device>(ConfigureDl2Dx11ResourceUpgrades);
     reshade::register_event<reshade::addon_event::init_resource>(OnInitDl2RenderTargetProbe);
     reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
+    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
   }
   if (fdw_reason == DLL_PROCESS_ATTACH) {
     // Keep the DX11 resource-chain diagnostics scoped to the proven color-path
