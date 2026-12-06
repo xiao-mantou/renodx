@@ -20,6 +20,7 @@ struct ShaderInjectData {
   // Final composite transfer function handed to the swapchain proxy.
   // 0 = none (linear), 1 = sRGB, 2 = gamma 2.2, 3 = gamma 2.4.
   float swap_chain_decoding;
+  float custom_auto_exposure_power;
 };
 
 #ifndef __cplusplus
@@ -45,6 +46,7 @@ cbuffer shader_injection : register(b13) {
 #define RENODX_TONE_MAP_FLARE                  shader_injection.tone_map_flare
 
 #define RENODX_SWAP_CHAIN_DECODING             shader_injection.swap_chain_decoding
+#define CUSTOM_AUTO_EXPOSURE_POWER             shader_injection.custom_auto_exposure_power
 
 #include "../../shaders/renodx.hlsl"
 

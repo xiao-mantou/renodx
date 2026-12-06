@@ -73,6 +73,18 @@ renodx::utils::settings::Settings settings = {
         .labels = {"Vanilla", "Vanilla+"},
     },
     new renodx::utils::settings::Setting{
+        .key = "CustomAutoExposurePower",
+        .binding = &shader_injection.custom_auto_exposure_power,
+        .default_value = 0.5f,
+        .label = "Auto Exposure Power",
+        .section = "Tone Mapping",
+        .tooltip = "Power-mean exponent p for auto-exposure (1.0 = vanilla linear arithmetic mean; lower values reduce sun/specular hijacking without clipping).",
+        .min = 0.1f,
+        .max = 1.0f,
+        .format = "%.2f",
+        .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
+    },
+    new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
         .binding = &shader_injection.peak_white_nits,
         .default_value = 1000.f,
@@ -262,6 +274,7 @@ renodx::utils::settings::Settings settings = {
 void OnPresetOff() {
   renodx::utils::settings::UpdateSettings({
       {"ToneMapType", 0.f},
+      {"CustomAutoExposurePower", 1.f},
       {"ToneMapPeakNits", 203.f},
       {"ToneMapGameNits", 203.f},
       {"ToneMapUINits", 203.f},
