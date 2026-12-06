@@ -1281,8 +1281,8 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             .new_format = reshade::api::format::r16g16b16a16_float,
             .index = color_chain_index,
             .ignore_size = false,
-            .use_resource_view_cloning = false,
-            .use_resource_view_hot_swap = true,
+            .use_resource_view_cloning = true,
+            .use_resource_view_hot_swap = false,
             .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
             .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
         });
