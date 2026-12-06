@@ -982,10 +982,10 @@ void OnDl2BindRenderTargets(
     reshade::api::resource_view /*dsv*/) {
   if (cmd_list == nullptr) return;
   if (count == 0 || rtvs == nullptr) {
-    dl2_current_rtv.erase(cmd_list->handle);
+    dl2_current_rtv.erase(reinterpret_cast<uint64_t>(cmd_list));
     return;
   }
-  dl2_current_rtv[cmd_list->handle] = rtvs[0].handle;
+  dl2_current_rtv[reinterpret_cast<uint64_t>(cmd_list)] = rtvs[0].handle;
 }
 
 // One-shot "is this hash actually present in the running build" probe.
@@ -1052,7 +1052,7 @@ void InstallReplacementHitLogging() {
       // its resource creation order does not carry over).
       if (api != reshade::api::device_api::d3d11) {
         uint64_t rtv_handle = 0;
-        if (const auto it = dl2_current_rtv.find(cmd_list->handle); it != dl2_current_rtv.end()) {
+        if (const auto it = dl2_current_rtv.find(reinterpret_cast<uint64_t>(cmd_list)); it != dl2_current_rtv.end()) {
           rtv_handle = it->second;
         }
         if (rtv_handle != 0) {
