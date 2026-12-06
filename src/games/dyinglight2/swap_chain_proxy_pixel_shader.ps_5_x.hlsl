@@ -44,10 +44,6 @@ float4 main(float4 vpos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
   config.swap_chain_encoding = renodx::draw::ENCODING_PQ;
   config.swap_chain_output_preset = renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_HDR10;
 
-  float3 color = t0.Sample(s0, uv).rgb;
-  if (RENODX_TONE_MAP_TYPE != 0.f) {
-    color = max(0.f, color);
-    color = color / max(1e-5f, 1.f - min(color, 0.9999f));
-  }
+  const float3 color = t0.Sample(s0, uv).rgb;
   return float4(renodx::draw::SwapChainPass(color, uv, config).rgb, 1.f);
 }
