@@ -1221,6 +1221,27 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // targets once the addon changed resource creation order (purple textured
       // overlay + clipped highlights). Re-enable only with indices confirmed in
       // the SAME process as the addon, via the on_draw color-chain RT probe below.
+      //
+      // Confirmed in-process via OnInitDl2RenderTargetProbe + on_draw probe:
+      // In every swapchain generation, the first two backbuffer-sized
+      // r8g8b8a8_typeless targets with usage=0x1ccc (render_target |
+      // unordered_access) are 0x3E36DA5B (ToneMap, index 0) and 0x268BAB6D
+      // (LUT, index 1). Upgrade both in-place with hot_swap=true (DX12
+      // cloning is unsupported/crashes) so >1.0 HDR highlights survive to
+      // 0xAD085E81.
+      for (const int32_t color_chain_index : {0, 1}) {
+        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+            .old_format = reshade::api::format::r8g8b8a8_typeless,
+            .new_format = reshade::api::format::r16g16b16a16_float,
+            .index = color_chain_index,
+            .ignore_size = false,
+            .use_resource_view_cloning = false,
+            .use_resource_view_hot_swap = true,
+            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+            .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
+        });
+      }
+
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
