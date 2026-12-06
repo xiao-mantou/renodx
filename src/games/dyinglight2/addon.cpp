@@ -1106,30 +1106,28 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
             .pixel_shader = __swap_chain_proxy_pixel_shader_dx12}},
       };
 
-      // 0x268BAB6D writes into an r10g10b10a2_typeless target. A UNORM view of
-      // that resource clips at 1.0, so the extended range produced by 0x3E36DA5B
-      // dies immediately after the LUT pass and the proxy only ever sees SDR.
+      // Devkit color-path trace (0x3E36DA5B / 0x268BAB6D / 0xAD085E81) proved
+      // the 203-nit ceiling is the RGBA8 UNORM view on the tone-map outputs:
+      // both passes saturate into r8g8b8a8_typeless targets whose live pixels
+      // top out at exactly 1.0, while the upstream r11g11b10_float scene target
+      // reaches 6e4. The RGB10A2 targets peak at 0.99 and are not the chain.
       //
-      // The DX12 render target probe confirms two such targets at 2560x1440
-      // (slots 5 and 27) and none of them is a back buffer: back buffer views
-      // take the separate OnCreateResourceView(back buffer view) path driven by
-      // swap_chain_clone_info, so this rule cannot change presentation format.
-      //
-      // Match by FORMAT, not by slot. DL2's render target order varies with the
-      // upscaler mode; codex needs a whole 0..33 test matrix of slot masks to
-      // cope with that. With index == -1 every matching resource is cloned, so
-      // the rule stays correct when the order changes. ignore_size is on for
-      // the same reason: DL2 renders its scene chain at its own resolution.
-      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-          .old_format = reshade::api::format::r10g10b10a2_typeless,
-          .new_format = reshade::api::format::r16g16b16a16_float,
-          .index = -1,
-          .ignore_size = true,
-          .use_resource_view_cloning = true,
-          .use_resource_view_hot_swap = true,
-          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-          .usage_include = reshade::api::resource_usage::render_target,
-      });
+      // DL2 creates eight r8g8b8a8_typeless render targets. The first four are
+      // GBuffer-sized and are consumed early (draw 76); the last four are the
+      // color chain created with the scene (draw 7044+). Upgrade only indices
+      // 4..7 via hot swap so albedo/normal targets keep their RGBA8 layout.
+      for (const int32_t color_chain_index : {4, 5, 6, 7}) {
+        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+            .old_format = reshade::api::format::r8g8b8a8_typeless,
+            .new_format = reshade::api::format::r16g16b16a16_float,
+            .index = color_chain_index,
+            .ignore_size = true,
+            .use_resource_view_cloning = false,
+            .use_resource_view_hot_swap = true,
+            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+            .usage_include = reshade::api::resource_usage::render_target,
+        });
+      }
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
