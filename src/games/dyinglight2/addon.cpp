@@ -346,10 +346,19 @@ void OnInitDl2RenderTargetProbe(
   const auto index = dl2_render_target_probe_count.fetch_add(1);
   if (index >= DL2_RENDER_TARGET_PROBE_LIMIT) return;
 
+  // Per-format creation ordinal is what ResourceUpgradeInfo::index matches on.
+  // Print it here so a single CI run identifies the exact slot for the color
+  // chain without guessing from render-target order or handle addresses.
+  static std::array<uint32_t, 2 * 256> format_ordinals = {};
+  const uint32_t format_key = (device->get_api() == reshade::api::device_api::d3d11 ? 0u : 1u) * 256u
+                              + static_cast<uint32_t>(desc.texture.format);
+  const auto format_index = format_ordinals[format_key]++;
+
   std::stringstream stream;
   stream << "[RenoDX] DL2 render target #" << index
          << " api=" << (device->get_api() == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12")
          << ": format=" << desc.texture.format
+         << ", fmt_index=" << format_index
          << ", " << desc.texture.width << "x" << desc.texture.height
          << ", levels=" << desc.texture.levels
          << ", samples=" << desc.texture.samples
