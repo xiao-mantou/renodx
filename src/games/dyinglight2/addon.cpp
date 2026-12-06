@@ -335,7 +335,22 @@ void ConfigureDl2Dx11ResourceUpgrades(reshade::api::device* device) {
 // read by shader on_draw hooks, which may run on a different module's
 // allocation context. std::unordered_map/std::mutex across that boundary is UB
 // in practice (allocator mismatch + re-entrant lock during device teardown).
-static renodx::utils::cross_addon::unordered_map<uint64_t, uint32_t> dl2_rt_ordinals;
+struct Dl2RtProbeInfo {
+  uint32_t all_size_ordinal = UINT32_MAX;
+  uint32_t large_ordinal = UINT32_MAX;
+  uint32_t swapchain_all_ordinal = UINT32_MAX;
+};
+
+static std::mutex dl2_probe_mutex;
+static renodx::utils::cross_addon::unordered_map<uint64_t, Dl2RtProbeInfo> dl2_rt_ordinals;
+static std::array<uint32_t, 2 * 256> dl2_all_format_ordinals = {};
+static std::array<uint32_t, 2 * 256> dl2_large_format_ordinals = {};
+static std::array<uint32_t, 2 * 256> dl2_swapchain_format_ordinals = {};
+
+void OnDl2ProbeInitSwapchain(reshade::api::swapchain* /*swapchain*/, bool /*resize*/) {
+  const std::scoped_lock lock(dl2_probe_mutex);
+  dl2_swapchain_format_ordinals.fill(0);
+}
 
 // One-shot probe. The upgrade list is written against r8g8b8a8_* but nothing
 // ever matched it (ReShade.log has zero "OnCreateResource(Upgrading" lines),
@@ -353,25 +368,36 @@ void OnInitDl2RenderTargetProbe(
   // and the upgrade rules have to be written against the DX12 ones too.
   if (desc.type != reshade::api::resource_type::texture_2d) return;
   if (!renodx::utils::bitwise::HasAnyFlag(desc.usage, reshade::api::resource_usage::render_target)) return;
-  if (desc.texture.width < 1024 || desc.texture.height < 512) return;
+
+  const uint32_t format_idx = static_cast<uint32_t>(desc.texture.format);
+  if (format_idx >= 256u) return;
+  const uint32_t format_key = (device->get_api() == reshade::api::device_api::d3d11 ? 0u : 1u) * 256u + format_idx;
+  const bool is_large = desc.texture.width >= 1024 && desc.texture.height >= 512;
+
+  Dl2RtProbeInfo probe_info;
+  {
+    const std::scoped_lock lock(dl2_probe_mutex);
+    probe_info.all_size_ordinal = dl2_all_format_ordinals[format_key]++;
+    probe_info.swapchain_all_ordinal = dl2_swapchain_format_ordinals[format_key]++;
+    if (is_large) {
+      probe_info.large_ordinal = dl2_large_format_ordinals[format_key]++;
+    }
+    dl2_rt_ordinals[resource.handle] = probe_info;
+  }
+
+  const bool is_rgba8_typeless = desc.texture.format == reshade::api::format::r8g8b8a8_typeless;
+  if (!is_large && !is_rgba8_typeless) return;
 
   const auto index = dl2_render_target_probe_count.fetch_add(1);
-  if (index >= DL2_RENDER_TARGET_PROBE_LIMIT) return;
-
-  // Per-format creation ordinal is what ResourceUpgradeInfo::index matches on.
-  // Print it here so a single CI run identifies the exact slot for the color
-  // chain without guessing from render-target order or handle addresses.
-  static std::array<uint32_t, 2 * 256> format_ordinals = {};
-  const uint32_t format_key = (device->get_api() == reshade::api::device_api::d3d11 ? 0u : 1u) * 256u
-                              + static_cast<uint32_t>(desc.texture.format);
-  const auto format_index = format_ordinals[format_key]++;
-  dl2_rt_ordinals[resource.handle] = format_index;
+  if (index >= DL2_RENDER_TARGET_PROBE_LIMIT && !is_rgba8_typeless) return;
 
   std::stringstream stream;
   stream << "[RenoDX] DL2 render target #" << index
          << " api=" << (device->get_api() == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12")
          << ": format=" << desc.texture.format
-         << ", fmt_index=" << format_index
+         << ", all_idx=" << probe_info.all_size_ordinal
+         << ", sc_idx=" << probe_info.swapchain_all_ordinal
+         << ", large_idx=" << probe_info.large_ordinal
          << ", " << desc.texture.width << "x" << desc.texture.height
          << ", levels=" << desc.texture.levels
          << ", samples=" << desc.texture.samples
@@ -981,6 +1007,7 @@ void OnDl2BindRenderTargets(
     const reshade::api::resource_view* rtvs,
     reshade::api::resource_view /*dsv*/) {
   if (cmd_list == nullptr) return;
+  const std::scoped_lock lock(dl2_probe_mutex);
   if (count == 0 || rtvs == nullptr) {
     dl2_current_rtv.erase(reinterpret_cast<uint64_t>(cmd_list));
     return;
@@ -1006,78 +1033,90 @@ void InstallReplacementHitLogging() {
       }
       if (cmd_list == nullptr || cmd_list->get_device() == nullptr) return true;
       const auto api = cmd_list->get_device()->get_api();
-      if (!first_hit && api == reshade::api::device_api::d3d11) return true;
 
-      std::stringstream stream;
-      stream << "[RenoDX] DL2 replacement hit: " << PRINT_CRC32(shader_hash)
-             << " api=" << (api == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12");
+      if (first_hit) {
+        std::stringstream stream;
+        stream << "[RenoDX] DL2 replacement hit: " << PRINT_CRC32(shader_hash)
+               << " api=" << (api == reshade::api::device_api::d3d11 ? "d3d11" : "d3d12");
 
-      // Record the formats each replaced pass actually binds. An _SRGB render
-      // target encodes on write and an _SRGB shader resource decodes on sample,
-      // so these four lines say whether a pass adds an encode the shader did not
-      // ask for, and whether 0xAD is a real pass-through into the back buffer.
-      // Guessing this from the decompiled source is what cost the last few
-      // builds, and it is free to capture once per hash.
-      bool ad_constant_pending = false;
-      if (api == reshade::api::device_api::d3d11) {
-        auto* context = reinterpret_cast<ID3D11DeviceContext*>(cmd_list->get_native());
-        if (context != nullptr) {
-          ID3D11ShaderResourceView* srvs[2] = {};
-          ID3D11RenderTargetView* rtv = nullptr;
-          context->PSGetShaderResources(0, 2, srvs);
-          context->OMGetRenderTargets(1, &rtv, nullptr);
-          LogDl2Dx11AuditBinding(&stream, "t0", DescribeDl2Dx11Srv(srvs[0]));
-          LogDl2Dx11AuditBinding(&stream, "t1", DescribeDl2Dx11Srv(srvs[1]));
-          LogDl2Dx11AuditBinding(&stream, "rtv0", DescribeDl2Dx11Rtv(rtv));
-          if (srvs[0] != nullptr) srvs[0]->Release();
-          if (srvs[1] != nullptr) srvs[1]->Release();
-          if (rtv != nullptr) rtv->Release();
+        bool ad_constant_pending = false;
+        if (api == reshade::api::device_api::d3d11) {
+          auto* context = reinterpret_cast<ID3D11DeviceContext*>(cmd_list->get_native());
+          if (context != nullptr) {
+            ID3D11ShaderResourceView* srvs[2] = {};
+            ID3D11RenderTargetView* rtv = nullptr;
+            context->PSGetShaderResources(0, 2, srvs);
+            context->OMGetRenderTargets(1, &rtv, nullptr);
+            LogDl2Dx11AuditBinding(&stream, "t0", DescribeDl2Dx11Srv(srvs[0]));
+            LogDl2Dx11AuditBinding(&stream, "t1", DescribeDl2Dx11Srv(srvs[1]));
+            LogDl2Dx11AuditBinding(&stream, "rtv0", DescribeDl2Dx11Rtv(rtv));
+            if (srvs[0] != nullptr) srvs[0]->Release();
+            if (srvs[1] != nullptr) srvs[1]->Release();
+            if (rtv != nullptr) rtv->Release();
 
-          if (shader_hash == 0xAD085E81) {
-            ad_constant_pending = TryAppendDl2Dx11AdConstant(context, &stream);
+            if (shader_hash == 0xAD085E81) {
+              ad_constant_pending = TryAppendDl2Dx11AdConstant(context, &stream);
+            }
           }
+        }
+
+        reshade::log::message(reshade::log::level::info, stream.str().c_str());
+        if (ad_constant_pending) {
+          // Let the next frame retry the constant lookup instead of losing it.
+          const std::scoped_lock lock(hit_mutex);
+          logged_hashes.erase(shader_hash);
         }
       }
 
-      reshade::log::message(reshade::log::level::info, stream.str().c_str());
-      if (ad_constant_pending) {
-        // Let the next frame retry the constant lookup instead of losing it.
-        const std::scoped_lock lock(hit_mutex);
-        logged_hashes.erase(shader_hash);
-      }
-
-      // DX12: report which per-format ordinal this pass writes into. That is the
-      // exact value ResourceUpgradeInfo::index needs, captured in the same
-      // process as the addon (a devkit trace runs the game without the addon and
-      // its resource creation order does not carry over).
+      // DX12: report which per-format ordinal this pass writes into (deduplicated
+      // per (shader_hash, resource.handle) so we don't flood the log).
       if (api != reshade::api::device_api::d3d11) {
         uint64_t rtv_handle = 0;
-        if (const auto it = dl2_current_rtv.find(reinterpret_cast<uint64_t>(cmd_list)); it != dl2_current_rtv.end()) {
-          rtv_handle = it->second;
+        {
+          const std::scoped_lock lock(dl2_probe_mutex);
+          if (const auto it = dl2_current_rtv.find(reinterpret_cast<uint64_t>(cmd_list)); it != dl2_current_rtv.end()) {
+            rtv_handle = it->second;
+          }
         }
         if (rtv_handle != 0) {
           auto* device = cmd_list->get_device();
           const auto view = reshade::api::resource_view{.handle = rtv_handle};
           const auto resource = device->get_resource_from_view(view);
           if (resource.handle != 0) {
-            const auto rdesc = device->get_resource_desc(resource);
-            const auto rviewdesc = device->get_resource_view_desc(view);
-            uint32_t ordinal = UINT32_MAX;
-            if (const auto it = dl2_rt_ordinals.find(resource.handle); it != dl2_rt_ordinals.end()) {
-              ordinal = it->second;
+            bool log_target = false;
+            {
+              static std::unordered_set<uint64_t> logged_targets;
+              const uint64_t key = (static_cast<uint64_t>(shader_hash) << 32) ^ resource.handle;
+              const std::scoped_lock lock(hit_mutex);
+              log_target = logged_targets.insert(key).second;
             }
-            std::stringstream rt;
-            rt << "[RenoDX] DL2 DX12 color-chain target: " << PRINT_CRC32(shader_hash)
-               << " res_format=" << rdesc.texture.format
-               << " view_format=" << rviewdesc.format
-               << " size=" << rdesc.texture.width << "x" << rdesc.texture.height
-               << " fmt_index=";
-            if (ordinal == UINT32_MAX) {
-              rt << "unknown(probe did not see this resource)";
-            } else {
-              rt << ordinal;
+            if (log_target) {
+              const auto rdesc = device->get_resource_desc(resource);
+              const auto rviewdesc = device->get_resource_view_desc(view);
+              Dl2RtProbeInfo probe_info;
+              bool found = false;
+              {
+                const std::scoped_lock lock(dl2_probe_mutex);
+                if (const auto it = dl2_rt_ordinals.find(resource.handle); it != dl2_rt_ordinals.end()) {
+                  probe_info = it->second;
+                  found = true;
+                }
+              }
+              std::stringstream rt;
+              rt << "[RenoDX] DL2 DX12 color-chain target: " << PRINT_CRC32(shader_hash)
+                 << " res_format=" << rdesc.texture.format
+                 << " view_format=" << rviewdesc.format
+                 << " size=" << rdesc.texture.width << "x" << rdesc.texture.height
+                 << " resource=0x" << std::hex << resource.handle << std::dec;
+              if (!found) {
+                rt << " fmt_index=unknown";
+              } else {
+                rt << " all_idx=" << probe_info.all_size_ordinal
+                   << " sc_idx=" << probe_info.swapchain_all_ordinal
+                   << " large_idx=" << probe_info.large_ordinal;
+              }
+              reshade::log::message(reshade::log::level::info, rt.str().c_str());
             }
-            reshade::log::message(reshade::log::level::info, rt.str().c_str());
           }
         }
       }
@@ -1218,6 +1257,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
   if (fdw_reason == DLL_PROCESS_DETACH) {
     reshade::unregister_event<reshade::addon_event::init_device>(ConfigureDl2Dx11ResourceUpgrades);
     reshade::unregister_event<reshade::addon_event::init_resource>(OnInitDl2RenderTargetProbe);
+    reshade::unregister_event<reshade::addon_event::init_swapchain>(OnDl2ProbeInitSwapchain);
     reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::unregister_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
   }
@@ -1227,6 +1267,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     // first and this DX11-only override runs afterwards.
     reshade::register_event<reshade::addon_event::init_device>(ConfigureDl2Dx11ResourceUpgrades);
     reshade::register_event<reshade::addon_event::init_resource>(OnInitDl2RenderTargetProbe);
+    reshade::register_event<reshade::addon_event::init_swapchain>(OnDl2ProbeInitSwapchain);
     reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
   }
