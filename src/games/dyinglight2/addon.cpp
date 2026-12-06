@@ -1177,6 +1177,55 @@ void OnDestroyDl2Dx11AuditSwapchain(reshade::api::swapchain* /*swapchain*/, bool
   dl2_dx11_audit_count.store(0, std::memory_order_release);
 }
 
+// 0x80C96448 (and 0x78142288) blend onto 3E_RT using Screen blend
+// (source=one_minus_dest_color, dest=one). Once 3E_RT is upgraded to FP16
+// and 0x3E36DA5B outputs >1.0, (1 - dest) becomes negative and turns highlights
+// purple/inverted. Switch those pipelines to safe additive (one + one).
+bool OnCreateDl2Pipeline(
+    reshade::api::device* /*device*/,
+    reshade::api::pipeline_layout /*layout*/,
+    uint32_t subobject_count,
+    const reshade::api::pipeline_subobject* subobjects) {
+  if (subobjects == nullptr || subobject_count == 0) return false;
+
+  uint32_t matched_ps = 0;
+  reshade::api::blend_desc* blend_desc = nullptr;
+  for (uint32_t i = 0; i < subobject_count; ++i) {
+    if (subobjects[i].type == reshade::api::pipeline_subobject_type::pixel_shader && subobjects[i].data != nullptr) {
+      const auto* shader = static_cast<const reshade::api::shader_desc*>(subobjects[i].data);
+      if (shader->code != nullptr && shader->code_size > 0) {
+        const uint32_t hash = renodx::utils::hash::ComputeCRC32(
+            static_cast<const uint8_t*>(shader->code),
+            shader->code_size);
+        if (hash == 0x80C96448u || hash == 0x78142288u) {
+          matched_ps = hash;
+        }
+      }
+    } else if (subobjects[i].type == reshade::api::pipeline_subobject_type::blend_state && subobjects[i].data != nullptr) {
+      blend_desc = static_cast<reshade::api::blend_desc*>(subobjects[i].data);
+    }
+  }
+
+  if (matched_ps == 0 || blend_desc == nullptr) return false;
+
+  bool modified = false;
+  for (uint32_t rt = 0; rt < 8; ++rt) {
+    if (blend_desc->blend_enable[rt]
+        && blend_desc->source_color_blend_factor[rt] == reshade::api::blend_factor::one_minus_dest_color
+        && blend_desc->dest_color_blend_factor[rt] == reshade::api::blend_factor::one) {
+      blend_desc->source_color_blend_factor[rt] = reshade::api::blend_factor::one;
+      modified = true;
+    }
+  }
+  if (modified) {
+    std::stringstream s;
+    s << "[RenoDX] DL2 create_pipeline: patched one_minus_dest_color -> one on "
+      << PRINT_CRC32(matched_ps);
+    reshade::log::message(reshade::log::level::info, s.str().c_str());
+  }
+  return modified;
+}
+
 }  // namespace
 
 extern "C" __declspec(dllexport) constexpr const char* NAME = "RenoDX";
@@ -1194,7 +1243,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // causes replacement pipelines to be built against the wrong layout.
       renodx::mods::shader::expected_constant_buffer_index = 13;
 
-      renodx::mods::swapchain::v2::SetUseHDR10(true);
+      renodx::mods::swapchain::v2::SetUseHDR10(false);
       renodx::mods::swapchain::v2::prevent_full_screen = false;
       renodx::mods::swapchain::v2::force_borderless = false;
       renodx::mods::swapchain::v2::swapchain_proxy_compatibility_mode = false;
@@ -1229,7 +1278,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // (LUT, index 1). Upgrade both in-place with hot_swap=true (DX12
       // cloning is unsupported/crashes) so >1.0 HDR highlights survive to
       // 0xAD085E81.
-      for (const int32_t color_chain_index : {0, 1}) {
+      for (const int32_t color_chain_index : {0, 1, 2}) {
         renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
             .old_format = reshade::api::format::r8g8b8a8_typeless,
             .new_format = reshade::api::format::r16g16b16a16_float,
@@ -1281,6 +1330,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::unregister_event<reshade::addon_event::init_swapchain>(OnDl2ProbeInitSwapchain);
     reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::unregister_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
+    reshade::unregister_event<reshade::addon_event::create_pipeline>(OnCreateDl2Pipeline);
   }
     renodx::mods::swapchain::v2::Use(fdw_reason, &shader_injection);
   if (fdw_reason == DLL_PROCESS_ATTACH) {
@@ -1291,6 +1341,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     reshade::register_event<reshade::addon_event::init_swapchain>(OnDl2ProbeInitSwapchain);
     reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroyDl2Dx11AuditSwapchain);
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(OnDl2BindRenderTargets);
+    reshade::register_event<reshade::addon_event::create_pipeline>(OnCreateDl2Pipeline);
   }
   if (fdw_reason == DLL_PROCESS_ATTACH) {
     // Keep the DX11 resource-chain diagnostics scoped to the proven color-path
