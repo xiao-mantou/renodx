@@ -51,6 +51,7 @@ void main(
   o0.xyz = r1.xyz;
   r0.y = t2.Sample(s0_s, v3.xy).x;
   o0.w = r0.x * r0.y;
+  o0.xyz = renodx::color::gamma::DecodeSafe(o0.xyz, 2.2f);
   o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
   return;
 }

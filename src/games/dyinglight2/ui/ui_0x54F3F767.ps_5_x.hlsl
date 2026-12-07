@@ -47,6 +47,7 @@ void main(
   r1.x = saturate(r1.x * cb0[2].y + cb0[2].x);
   o0.xyz = r1.xxx * r0.xyz;
   o0.w = r0.w;
+  o0.xyz = renodx::color::gamma::DecodeSafe(o0.xyz, 2.2f);
   o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
   return;
 }
