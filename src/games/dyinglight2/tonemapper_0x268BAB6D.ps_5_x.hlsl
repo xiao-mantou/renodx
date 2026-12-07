@@ -113,11 +113,14 @@ void main(
         color *= rolled / max_c;
       }
     } else {
-      const float rolloff_start = (CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
-                                      ? max(1.f, peak_ratio * 0.55f)
-                                      : min(1.f, peak_ratio * 0.5f);
+      const float base_start = min(1.f, peak_ratio * 0.5f);
+      const float rolloff_start = lerp(base_start, peak_ratio, saturate(CUSTOM_PEAK_ROLLOFF_START));
       if (max_c > rolloff_start) {
-        const float rolled = renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio);
+        const float rolled = (rolloff_start >= peak_ratio - 1e-4f)
+                                 ? peak_ratio
+                                 : ((CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
+                                        ? renodx::tonemap::ReinhardPiecewise(max_c, peak_ratio, rolloff_start)
+                                        : renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio));
         color *= rolled / max_c;
       }
     }
