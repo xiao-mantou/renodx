@@ -90,6 +90,16 @@ void main(
   // ---- back out of the LUT domain ---------------------------------------
   color = renodx::math::DivideSafe(color, scale.xxx, color);
 
+  if (RENODX_TONE_MAP_TYPE != 0.f) {
+    const float peak_ratio = max(1.f, RENODX_PEAK_WHITE_NITS / max(1.f, RENODX_DIFFUSE_WHITE_NITS));
+    const float rolloff_start = min(1.f, peak_ratio * 0.5f);
+    const float max_c = max(color.r, max(color.g, color.b));
+    if (max_c > rolloff_start) {
+      const float rolled = renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio);
+      color *= rolled / max_c;
+    }
+  }
+
   // lines 79-83: letterbox / pillarbox mask
   {
     const bool outside = (LetterboxHalfWidth < abs(v1.z)) || (LetterboxHalfHeight < abs(v1.w));

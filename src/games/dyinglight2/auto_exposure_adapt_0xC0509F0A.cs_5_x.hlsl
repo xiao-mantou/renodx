@@ -57,7 +57,15 @@ void main(
                                    ? mean_p
                                    : ((mean_p > 0.f) ? pow(mean_p, 1.f / p) : 0.f);
     const float avg_luma = max(0.001f, isfinite(avg_luma_raw) ? avg_luma_raw : 0.f);
-    const float target_exposure = cb0[2].y / avg_luma;
+    float target_exposure = cb0[2].y / avg_luma;
+    if (RENODX_TONE_MAP_TYPE != 0.f && CUSTOM_AE_MIN_MULT > 1.f) {
+      const float floor_anchor = min(cb0[1].z * CUSTOM_AE_MIN_MULT, cb0[1].y);
+      if (target_exposure < floor_anchor && floor_anchor > 1e-6f) {
+        const float clamped_target = max(target_exposure, cb0[1].z);
+        const float ratio = max(clamped_target / floor_anchor, 0.f);
+        target_exposure = floor_anchor * sqrt(ratio);
+      }
+    }
 
     const float prev_raw = u0[uint2(0u, 0u)].x;
     const bool reset_history = !isfinite(prev_raw) || (prev_raw == -1.0f) || (cb0[1].w > 0.f);
@@ -75,8 +83,7 @@ void main(
     adapted = adapted * adapted;
     adapted = adapted * adapted;
 
-    const float min_mult = (RENODX_TONE_MAP_TYPE == 0.f) ? 1.f : max(1.f, CUSTOM_AE_MIN_MULT);
-    adapted = max(cb0[1].z * min_mult, adapted);
+    adapted = max(cb0[1].z, adapted);
     adapted = min(cb0[1].y, adapted);
     if (!isfinite(adapted)) {
       adapted = clamp(target_exposure, cb0[1].z, cb0[1].y);

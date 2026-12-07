@@ -87,10 +87,10 @@ renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
         .key = "CustomAeMinMult",
         .binding = &shader_injection.custom_ae_min_mult,
-        .default_value = 1.0f,
+        .default_value = 2.5f,
         .label = "Auto Exposure Min Mult",
         .section = "Tone Mapping",
-        .tooltip = "Multiplier on cb0[1].z (min_exposure floor) in 0xC0509F0A to test whether raising the minimum exposure prevents sky-looking dimming.",
+        .tooltip = "Soft-floor multiplier on cb0[1].z (min_exposure) in 0xC0509F0A (1.0 = vanilla; 2.5-4.0 prevents sky-looking over-dimming without affecting indoors).",
         .min = 1.0f,
         .max = 8.0f,
         .format = "%.2f",
