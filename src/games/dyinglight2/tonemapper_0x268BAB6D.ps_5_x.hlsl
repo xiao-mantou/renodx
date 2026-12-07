@@ -106,24 +106,47 @@ void main(
     color = renodx::color::grade::config::ApplyUserColorGrading(color, cg_config);
 
     const float peak_ratio = max(1.f, RENODX_PEAK_WHITE_NITS / max(1.f, RENODX_DIFFUSE_WHITE_NITS));
-    const float max_c = max(color.r, max(color.g, color.b));
+    const float3 bt2020 = max(0.f, renodx::color::bt2020::from::BT709(max(0.f, color)));
+    float3 rolled_bt2020 = bt2020;
+
     if (CUSTOM_PEAK_ROLLOFF_TYPE >= 1.5f) {
-      if (max_c > 0.f) {
-        const float rolled = renodx::tonemap::Neutwo(max_c, peak_ratio);
-        color *= rolled / max_c;
-      }
+      rolled_bt2020 = renodx::tonemap::Neutwo(bt2020, peak_ratio);
     } else {
       const float base_start = min(1.f, peak_ratio * 0.5f);
       const float rolloff_start = lerp(base_start, peak_ratio, saturate(CUSTOM_PEAK_ROLLOFF_START));
-      if (max_c > rolloff_start) {
-        const float rolled = (rolloff_start >= peak_ratio - 1e-4f)
-                                 ? peak_ratio
-                                 : ((CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
-                                        ? renodx::tonemap::ReinhardPiecewise(max_c, peak_ratio, rolloff_start)
-                                        : renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio));
-        color *= rolled / max_c;
+      if (rolloff_start >= peak_ratio - 1e-4f) {
+        rolled_bt2020 = min(bt2020, peak_ratio);
+      } else {
+        rolled_bt2020 = (CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
+                            ? renodx::tonemap::ReinhardPiecewise(bt2020, peak_ratio, rolloff_start)
+                            : renodx::tonemap::ExponentialRollOff(bt2020, rolloff_start, peak_ratio);
       }
     }
+
+    float3 rolled_color = renodx::color::bt709::from::BT2020(rolled_bt2020);
+    if (CUSTOM_PEAK_ROLLOFF_HUE_CORRECTION > 0.f) {
+      const float max_c = max(color.r, max(color.g, color.b));
+      float3 max_channel_ref = color;
+      if (CUSTOM_PEAK_ROLLOFF_TYPE >= 1.5f) {
+        if (max_c > 0.f) {
+          max_channel_ref = color * (renodx::tonemap::Neutwo(max_c, peak_ratio) / max_c);
+        }
+      } else {
+        const float base_start = min(1.f, peak_ratio * 0.5f);
+        const float rolloff_start = lerp(base_start, peak_ratio, saturate(CUSTOM_PEAK_ROLLOFF_START));
+        if (max_c > rolloff_start) {
+          const float rolled = (rolloff_start >= peak_ratio - 1e-4f)
+                                   ? peak_ratio
+                                   : ((CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
+                                          ? renodx::tonemap::ReinhardPiecewise(max_c, peak_ratio, rolloff_start)
+                                          : renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio));
+          max_channel_ref = color * (rolled / max_c);
+        }
+      }
+      rolled_color = renodx::color::correct::Hue(
+          rolled_color, max_channel_ref, saturate(CUSTOM_PEAK_ROLLOFF_HUE_CORRECTION));
+    }
+    color = rolled_color;
   }
 
   // lines 79-83: letterbox / pillarbox mask

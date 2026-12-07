@@ -24,6 +24,7 @@ struct ShaderInjectData {
   float custom_ae_min_mult;
   float custom_peak_rolloff_type;
   float custom_peak_rolloff_start;
+  float custom_peak_rolloff_hue_correction;
 };
 
 #ifndef __cplusplus
@@ -53,6 +54,7 @@ cbuffer shader_injection : register(b13) {
 #define CUSTOM_AE_MIN_MULT                     shader_injection.custom_ae_min_mult
 #define CUSTOM_PEAK_ROLLOFF_TYPE               shader_injection.custom_peak_rolloff_type
 #define CUSTOM_PEAK_ROLLOFF_START              shader_injection.custom_peak_rolloff_start
+#define CUSTOM_PEAK_ROLLOFF_HUE_CORRECTION     shader_injection.custom_peak_rolloff_hue_correction
 
 #include "../../shaders/renodx.hlsl"
 
