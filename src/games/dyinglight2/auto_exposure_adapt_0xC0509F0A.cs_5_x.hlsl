@@ -75,7 +75,8 @@ void main(
     adapted = adapted * adapted;
     adapted = adapted * adapted;
 
-    adapted = max(cb0[1].z, adapted);
+    const float min_mult = (RENODX_TONE_MAP_TYPE == 0.f) ? 1.f : max(1.f, CUSTOM_AE_MIN_MULT);
+    adapted = max(cb0[1].z * min_mult, adapted);
     adapted = min(cb0[1].y, adapted);
     if (!isfinite(adapted)) {
       adapted = clamp(target_exposure, cb0[1].z, cb0[1].y);

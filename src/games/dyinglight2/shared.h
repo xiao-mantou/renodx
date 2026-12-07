@@ -21,6 +21,7 @@ struct ShaderInjectData {
   // 0 = none (linear), 1 = sRGB, 2 = gamma 2.2, 3 = gamma 2.4.
   float swap_chain_decoding;
   float custom_auto_exposure_power;
+  float custom_ae_min_mult;
 };
 
 #ifndef __cplusplus
@@ -47,6 +48,7 @@ cbuffer shader_injection : register(b13) {
 
 #define RENODX_SWAP_CHAIN_DECODING             shader_injection.swap_chain_decoding
 #define CUSTOM_AUTO_EXPOSURE_POWER             shader_injection.custom_auto_exposure_power
+#define CUSTOM_AE_MIN_MULT                     shader_injection.custom_ae_min_mult
 
 #include "../../shaders/renodx.hlsl"
 
