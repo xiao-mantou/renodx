@@ -91,6 +91,20 @@ void main(
   color = renodx::math::DivideSafe(color, scale.xxx, color);
 
   if (RENODX_TONE_MAP_TYPE != 0.f) {
+    const renodx::color::grade::Config cg_config = renodx::color::grade::config::Create(
+        RENODX_TONE_MAP_EXPOSURE,
+        RENODX_TONE_MAP_HIGHLIGHTS,
+        RENODX_TONE_MAP_SHADOWS,
+        RENODX_TONE_MAP_CONTRAST,
+        RENODX_TONE_MAP_FLARE,
+        RENODX_TONE_MAP_SATURATION,
+        RENODX_TONE_MAP_BLOWOUT,
+        0.f,
+        color,
+        renodx::color::grade::config::hue_correction_type::INPUT,
+        -1.f * (RENODX_TONE_MAP_HIGHLIGHT_SATURATION - 1.f));
+    color = renodx::color::grade::config::ApplyUserColorGrading(color, cg_config);
+
     const float peak_ratio = max(1.f, RENODX_PEAK_WHITE_NITS / max(1.f, RENODX_DIFFUSE_WHITE_NITS));
     const float rolloff_start = min(1.f, peak_ratio * 0.5f);
     const float max_c = max(color.r, max(color.g, color.b));
