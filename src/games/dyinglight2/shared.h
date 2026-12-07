@@ -22,6 +22,7 @@ struct ShaderInjectData {
   float swap_chain_decoding;
   float custom_auto_exposure_power;
   float custom_ae_min_mult;
+  float custom_peak_rolloff_type;
 };
 
 #ifndef __cplusplus
@@ -49,6 +50,7 @@ cbuffer shader_injection : register(b13) {
 #define RENODX_SWAP_CHAIN_DECODING             shader_injection.swap_chain_decoding
 #define CUSTOM_AUTO_EXPOSURE_POWER             shader_injection.custom_auto_exposure_power
 #define CUSTOM_AE_MIN_MULT                     shader_injection.custom_ae_min_mult
+#define CUSTOM_PEAK_ROLLOFF_TYPE               shader_injection.custom_peak_rolloff_type
 
 #include "../../shaders/renodx.hlsl"
 

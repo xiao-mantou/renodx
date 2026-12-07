@@ -97,6 +97,17 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
     },
     new renodx::utils::settings::Setting{
+        .key = "CustomPeakRolloffType",
+        .binding = &shader_injection.custom_peak_rolloff_type,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "Peak Roll-off Curve",
+        .section = "Tone Mapping",
+        .tooltip = "Hot-switchable peak roll-off in 0x268BAB6D (MaxChannel hue-preserving): Exponential from Diffuse White (1.0), Exponential from 55% Peak, or Neutwo.",
+        .labels = {"Exponential (Paper White)", "Exponential (55% Peak)", "Neutwo (Max Channel)"},
+        .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
+    },
+    new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
         .binding = &shader_injection.peak_white_nits,
         .default_value = 1000.f,

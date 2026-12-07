@@ -106,11 +106,20 @@ void main(
     color = renodx::color::grade::config::ApplyUserColorGrading(color, cg_config);
 
     const float peak_ratio = max(1.f, RENODX_PEAK_WHITE_NITS / max(1.f, RENODX_DIFFUSE_WHITE_NITS));
-    const float rolloff_start = min(1.f, peak_ratio * 0.5f);
     const float max_c = max(color.r, max(color.g, color.b));
-    if (max_c > rolloff_start) {
-      const float rolled = renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio);
-      color *= rolled / max_c;
+    if (CUSTOM_PEAK_ROLLOFF_TYPE >= 1.5f) {
+      if (max_c > 0.f) {
+        const float rolled = renodx::tonemap::Neutwo(max_c, peak_ratio);
+        color *= rolled / max_c;
+      }
+    } else {
+      const float rolloff_start = (CUSTOM_PEAK_ROLLOFF_TYPE >= 0.5f)
+                                      ? max(1.f, peak_ratio * 0.55f)
+                                      : min(1.f, peak_ratio * 0.5f);
+      if (max_c > rolloff_start) {
+        const float rolled = renodx::tonemap::ExponentialRollOff(max_c, rolloff_start, peak_ratio);
+        color *= rolled / max_c;
+      }
     }
   }
 
