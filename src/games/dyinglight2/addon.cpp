@@ -133,7 +133,7 @@ renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
         .key = "ColorGradeHueCorrection",
         .binding = &shader_injection.custom_hue_correction,
-        .default_value = 0.5f,
+        .default_value = 1.0f,
         .label = "Hue Correction",
         .section = "Color Grading",
         .tooltip = "Strength of SDR hue correction (0.00 = off, 1.00 = full SDR reference hue; preserves HDR luminance).",
