@@ -143,6 +143,15 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
     },
     new renodx::utils::settings::Setting{
+        .key = "CustomUiProbe",
+        .binding = &custom_ui_probe,
+        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
+        .default_value = 0.f,
+        .label = "Log Unhooked UI Shaders",
+        .section = "Advanced",
+        .tooltip = "Logs pixel shader hashes drawing to the UI composite or backbuffer-sized RGBA8/RGB10A2 targets that are not yet in custom_shaders.",
+    },
+    new renodx::utils::settings::Setting{
         .key = "ToneMapPeakNits",
         .binding = &shader_injection.peak_white_nits,
         .default_value = 1000.f,
@@ -1071,6 +1080,8 @@ bool TryAppendDl2Dx11AdConstant(ID3D11DeviceContext* context, std::stringstream*
 }
 
 // Current RTV per command list, used by the color-chain ordinal probe below.
+static float custom_ui_probe = 0.f;
+static std::atomic<uint64_t> dl2_ui_composite_resource{0};
 static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_current_rtv;  // cmd_list -> rtv0
 
 void OnDl2BindRenderTargets(
@@ -1155,6 +1166,9 @@ void InstallReplacementHitLogging() {
           const auto view = reshade::api::resource_view{.handle = rtv_handle};
           const auto resource = device->get_resource_from_view(view);
           if (resource.handle != 0) {
+            if (shader_hash == 0xBFFC45AC) {
+              dl2_ui_composite_resource.store(resource.handle, std::memory_order_release);
+            }
             bool log_target = false;
             {
               static std::unordered_set<uint64_t> logged_targets;
@@ -1255,6 +1269,7 @@ void OnDestroyDl2Dx11AuditSwapchain(reshade::api::swapchain* /*swapchain*/, bool
 // purple/inverted. Switch those pipelines to safe additive (one + one).
 static std::mutex dl2_blend_mutex;
 static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_blend_replacement_pipelines;
+static renodx::utils::cross_addon::unordered_map<uint64_t, uint32_t> dl2_pipeline_ps_hashes;
 
 // 0x80C96448 blends Bloom onto 3E_RT using hardware Screen blend
 // (source=one_minus_dest_color, dest=one). Once 3E_RT is FP16 and >1.0,
@@ -1334,6 +1349,11 @@ void OnInitDl2Pipeline(
     }
   }
 
+  if (ps_hash != 0) {
+    const std::scoped_lock lock(dl2_blend_mutex);
+    dl2_pipeline_ps_hashes[pipeline.handle] = ps_hash;
+  }
+
   if (orig_blend == nullptr || blend_subobject_index == UINT32_MAX) return;
 
   reshade::api::blend_desc patched_blend = *orig_blend;
@@ -1378,6 +1398,63 @@ void OnBindDl2Pipeline(
     reshade::api::pipeline pipeline) {
   static thread_local bool in_bind_dl2_pipeline = false;
   if (in_bind_dl2_pipeline || cmd_list == nullptr || pipeline.handle == 0) return;
+
+  if (custom_ui_probe >= 0.5f && (stages & reshade::api::pipeline_stage::pixel_shader) != 0) {
+    uint32_t ps_hash = 0;
+    {
+      const std::scoped_lock lock(dl2_blend_mutex);
+      if (const auto it = dl2_pipeline_ps_hashes.find(pipeline.handle); it != dl2_pipeline_ps_hashes.end()) {
+        ps_hash = it->second;
+      }
+    }
+    if (ps_hash != 0 && custom_shaders.find(ps_hash) == custom_shaders.end()) {
+      uint64_t rtv_handle = 0;
+      {
+        const std::scoped_lock lock(dl2_probe_mutex);
+        if (const auto it = dl2_current_rtv.find(reinterpret_cast<uint64_t>(cmd_list)); it != dl2_current_rtv.end()) {
+          rtv_handle = it->second;
+        }
+      }
+      if (rtv_handle != 0 && cmd_list->get_device() != nullptr) {
+        auto* device = cmd_list->get_device();
+        const auto view = reshade::api::resource_view{.handle = rtv_handle};
+        const auto resource = device->get_resource_from_view(view);
+        if (resource.handle != 0) {
+          const auto rdesc = device->get_resource_desc(resource);
+          const auto rviewdesc = device->get_resource_view_desc(view);
+          const bool is_ui_composite = (resource.handle == dl2_ui_composite_resource.load(std::memory_order_acquire));
+          const bool is_fullscreen = (rdesc.texture.width >= 1280u && rdesc.texture.height >= 720u);
+          const bool is_10bit_or_rgba8 =
+              (rdesc.texture.format == reshade::api::format::r10g10b10a2_unorm
+               || rdesc.texture.format == reshade::api::format::r8g8b8a8_typeless
+               || rdesc.texture.format == reshade::api::format::r8g8b8a8_unorm
+               || rdesc.texture.format == reshade::api::format::r8g8b8a8_unorm_srgb);
+          if (is_ui_composite || (is_fullscreen && is_10bit_or_rgba8)) {
+            static std::mutex ui_probe_log_mutex;
+            static std::unordered_set<uint64_t> logged_ui_candidates;
+            const uint64_t key = (static_cast<uint64_t>(ps_hash) << 16)
+                               ^ (static_cast<uint64_t>(rviewdesc.format) << 8)
+                               ^ (is_ui_composite ? 1ull : 0ull);
+            bool first = false;
+            {
+              const std::scoped_lock lock(ui_probe_log_mutex);
+              first = logged_ui_candidates.insert(key).second;
+            }
+            if (first) {
+              std::stringstream s;
+              s << "[RenoDX] DL2 unhooked PS candidate: " << PRINT_CRC32(ps_hash)
+                << " tag=" << (is_ui_composite ? "UI_COMPOSITE" : (rdesc.texture.format == reshade::api::format::r10g10b10a2_unorm ? "SWAPCHAIN_10BIT" : "RGBA8_FULLSCREEN"))
+                << " res_format=" << rdesc.texture.format
+                << " view_format=" << rviewdesc.format
+                << " size=" << rdesc.texture.width << "x" << rdesc.texture.height;
+              reshade::log::message(reshade::log::level::info, s.str().c_str());
+            }
+          }
+        }
+      }
+    }
+  }
+
   if (shader_injection.tone_map_type < 0.5f) return;
 
   uint64_t replacement_handle = 0;
@@ -1400,6 +1477,7 @@ void OnDestroyDl2Pipeline(reshade::api::device* device, reshade::api::pipeline p
   uint64_t replacement_handle = 0;
   {
     const std::scoped_lock lock(dl2_blend_mutex);
+    dl2_pipeline_ps_hashes.erase(pipeline.handle);
     if (const auto it = dl2_blend_replacement_pipelines.find(pipeline.handle);
         it != dl2_blend_replacement_pipelines.end()) {
       replacement_handle = it->second;
