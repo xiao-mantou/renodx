@@ -60,6 +60,8 @@ float dl2_disable_core_shader = 0.f;
 std::atomic<uint32_t> dl2_render_target_probe_count = 0;
 constexpr uint32_t DL2_RENDER_TARGET_PROBE_LIMIT = 48;
 
+static float custom_ui_probe = 0.f;
+
 renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
         .key = "ToneMapType",
@@ -1080,7 +1082,6 @@ bool TryAppendDl2Dx11AdConstant(ID3D11DeviceContext* context, std::stringstream*
 }
 
 // Current RTV per command list, used by the color-chain ordinal probe below.
-static float custom_ui_probe = 0.f;
 static std::atomic<uint64_t> dl2_ui_composite_resource{0};
 static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_current_rtv;  // cmd_list -> rtv0
 
