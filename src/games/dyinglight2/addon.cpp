@@ -430,9 +430,40 @@ static std::array<uint32_t, 2 * 256> dl2_all_format_ordinals = {};
 static std::array<uint32_t, 2 * 256> dl2_large_format_ordinals = {};
 static std::array<uint32_t, 2 * 256> dl2_swapchain_format_ordinals = {};
 
-void OnDl2ProbeInitSwapchain(reshade::api::swapchain* /*swapchain*/, bool /*resize*/) {
-  const std::scoped_lock lock(dl2_probe_mutex);
-  dl2_swapchain_format_ordinals.fill(0);
+void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/) {
+  {
+    const std::scoped_lock lock(dl2_probe_mutex);
+    dl2_swapchain_format_ordinals.fill(0);
+  }
+  if (swapchain == nullptr) return;
+  auto* device = swapchain->get_device();
+  if (device == nullptr || device->get_api() == reshade::api::device_api::d3d11) return;
+
+  const auto bb = swapchain->get_current_back_buffer();
+  if (bb.handle == 0) return;
+  const auto bb_desc = device->get_resource_desc(bb);
+  if (bb_desc.texture.width < 16u || bb_desc.texture.height < 16u) return;
+
+  const auto quarter_w = static_cast<int16_t>(std::max<uint32_t>(1u, (bb_desc.texture.width + 3u) / 4u));
+  const auto quarter_h = static_cast<int16_t>(std::max<uint32_t>(1u, (bb_desc.texture.height + 3u) / 4u));
+  const auto sixteenth_w = static_cast<int16_t>(std::max<int16_t>(1, (quarter_w + 3) / 4));
+  const auto sixteenth_h = static_cast<int16_t>(std::max<int16_t>(1, (quarter_h + 3) / 4));
+
+  auto infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
+  for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 2>{
+           {{quarter_w, quarter_h}, {sixteenth_w, sixteenth_h}}}) {
+    infos.push_back({
+        .old_format = reshade::api::format::r8g8b8a8_typeless,
+        .new_format = reshade::api::format::r16g16b16a16_float,
+        .ignore_size = false,
+        .use_resource_view_cloning = true,
+        .use_resource_view_hot_swap = false,
+        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+        .dimensions = {.width = blur_w, .height = blur_h, .depth = 1},
+        .usage_include = reshade::api::resource_usage::render_target,
+    });
+  }
+  renodx::utils::resource::upgrade::SetUpgradeInfos(device, infos);
 }
 
 // One-shot probe. The upgrade list is written against r8g8b8a8_* but nothing
@@ -1555,23 +1586,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         });
       }
 
-      // 1/4-res & 1/16-res UI/popup/Survivor-Sense blur RTs at 1080p
-      // (0xA98FF309 -> 0x0DA7B0AA -> 0x6F9845EF -> 0x0745D654 -> 0xBFFC45AC /
-      // 0x1BF90CDB). Do NOT hardcode 1440p/4K 1/4 sizes (e.g. 960x540), because
-      // 960x540 collides with 1080p DLSS Performance's internal G-Buffer!
-      for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 2>{
-               {{480, 270}, {120, 68}}}) {
-        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-            .old_format = reshade::api::format::r8g8b8a8_typeless,
-            .new_format = reshade::api::format::r16g16b16a16_float,
-            .ignore_size = false,
-            .use_resource_view_cloning = true,
-            .use_resource_view_hot_swap = false,
-            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-            .dimensions = {.width = blur_w, .height = blur_h, .depth = 1},
-            .usage_include = reshade::api::resource_usage::render_target,
-        });
-      }
+      // Note: 1/4 & 1/16 UI/popup/Survivor-Sense blur RTs are appended dynamically
+      // per active swapchain resolution in OnDl2ProbeInitSwapchain via
+      // SetUpgradeInfos, so any resolution works without colliding with smaller
+      // resolutions' DLSS internal G-Buffer sizes.
 
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
