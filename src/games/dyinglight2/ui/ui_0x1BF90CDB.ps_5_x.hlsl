@@ -33,8 +33,8 @@ void main(
   r0.x = t0.Sample(s0_s, v2.xy).w;
   r0.w = saturate(r0.x * cb0[0].x + cb0[0].y);
   r0.xyz = t1.SampleLevel(s0_s, v3.xy, 0).xyz;
-  o0.xyzw = v1.xyzw * r0.xyzw;
-  o0.xyz = renodx::color::srgb::DecodeSafe(o0.xyz);
+  o0.xyz = renodx::color::srgb::DecodeSafe(v1.xyz) * r0.xyz;
+  o0.w = v1.w * r0.w;
   o0.xyz *= RENODX_GRAPHICS_WHITE_NITS / RENODX_DIFFUSE_WHITE_NITS;
   return;
 }
