@@ -1555,15 +1555,12 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         });
       }
 
-      // 1/4-res & 1/16-res UI/popup/Survivor-Sense blur RTs (0xA98FF309 ->
-      // 0x0DA7B0AA -> 0x6F9845EF -> 0x0745D654 -> 0xBFFC45AC / 0x1BF90CDB)
-      // receive linear HDR from UI_COMPOSITE; without FP16 upgrade they quantize
-      // low-intensity glow/darks into 8-bit concentric banding rings.
-      for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 8>{
-               {{480, 270}, {120, 68},      // 1920x1080 (1/4 & 1/16)
-                {640, 360}, {160, 90},      // 2560x1440 (1/4 & 1/16)
-                {960, 540}, {240, 135},     // 3840x2160 (1/4 & 1/16)
-                {860, 360}, {215, 90}}}) {  // 3440x1440 (1/4 & 1/16)
+      // 1/4-res & 1/16-res UI/popup/Survivor-Sense blur RTs at 1080p
+      // (0xA98FF309 -> 0x0DA7B0AA -> 0x6F9845EF -> 0x0745D654 -> 0xBFFC45AC /
+      // 0x1BF90CDB). Do NOT hardcode 1440p/4K 1/4 sizes (e.g. 960x540), because
+      // 960x540 collides with 1080p DLSS Performance's internal G-Buffer!
+      for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 2>{
+               {{480, 270}, {120, 68}}}) {
         renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
             .old_format = reshade::api::format::r8g8b8a8_typeless,
             .new_format = reshade::api::format::r16g16b16a16_float,
