@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -444,14 +445,22 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   const auto bb_desc = device->get_resource_desc(bb);
   if (bb_desc.texture.width < 16u || bb_desc.texture.height < 16u) return;
 
-  const auto quarter_w = static_cast<int16_t>(std::max<uint32_t>(1u, (bb_desc.texture.width + 3u) / 4u));
-  const auto quarter_h = static_cast<int16_t>(std::max<uint32_t>(1u, (bb_desc.texture.height + 3u) / 4u));
-  const auto sixteenth_w = static_cast<int16_t>(std::max<int16_t>(1, (quarter_w + 3) / 4));
-  const auto sixteenth_h = static_cast<int16_t>(std::max<int16_t>(1, (quarter_h + 3) / 4));
-
   auto infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
-  for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 2>{
-           {{quarter_w, quarter_h}, {sixteenth_w, sixteenth_h}}}) {
+  std::vector<std::pair<int16_t, int16_t>> blur_sizes;
+  for (const float scale : {1.0f, 0.77f, 2.0f / 3.0f, 0.58f, 0.50f, 1.0f / 3.0f}) {
+    const auto render_w = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_desc.texture.width) * scale)));
+    const auto render_h = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_desc.texture.height) * scale)));
+    const auto quarter_w = static_cast<int16_t>(std::max<uint32_t>(1u, (render_w + 3u) / 4u));
+    const auto quarter_h = static_cast<int16_t>(std::max<uint32_t>(1u, (render_h + 3u) / 4u));
+    const auto sixteenth_w = static_cast<int16_t>(std::max<int16_t>(1, (quarter_w + 3) / 4));
+    const auto sixteenth_h = static_cast<int16_t>(std::max<int16_t>(1, (quarter_h + 3) / 4));
+    for (const auto& sz : {std::pair{quarter_w, quarter_h}, std::pair{sixteenth_w, sixteenth_h}}) {
+      if (std::find(blur_sizes.begin(), blur_sizes.end(), sz) == blur_sizes.end()) {
+        blur_sizes.push_back(sz);
+      }
+    }
+  }
+  for (const auto& [blur_w, blur_h] : blur_sizes) {
     infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_typeless,
         .new_format = reshade::api::format::r16g16b16a16_float,
