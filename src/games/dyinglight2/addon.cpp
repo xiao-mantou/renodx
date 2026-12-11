@@ -1555,20 +1555,26 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         });
       }
 
-      // 1/4-resolution popup backdrop blur RTs (480x270 at 1080p: 0x0DA7B0AA ->
-      // 0x6F9845EF -> 0x0745D654 -> 0x1BF90CDB) receive linear HDR from
-      // UI_COMPOSITE; without FP16 upgrade they quantize darks to 8-bit linear
-      // bands and clip >1.0 highlights.
-      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-          .old_format = reshade::api::format::r8g8b8a8_typeless,
-          .new_format = reshade::api::format::r16g16b16a16_float,
-          .ignore_size = false,
-          .use_resource_view_cloning = true,
-          .use_resource_view_hot_swap = false,
-          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-          .dimensions = {.width = 480, .height = 270, .depth = 1},
-          .usage_include = reshade::api::resource_usage::render_target,
-      });
+      // 1/4-res & 1/16-res UI/popup/Survivor-Sense blur RTs (0xA98FF309 ->
+      // 0x0DA7B0AA -> 0x6F9845EF -> 0x0745D654 -> 0xBFFC45AC / 0x1BF90CDB)
+      // receive linear HDR from UI_COMPOSITE; without FP16 upgrade they quantize
+      // low-intensity glow/darks into 8-bit concentric banding rings.
+      for (const auto& [blur_w, blur_h] : std::array<std::pair<int16_t, int16_t>, 8>{
+               {{480, 270}, {120, 68},      // 1920x1080 (1/4 & 1/16)
+                {640, 360}, {160, 90},      // 2560x1440 (1/4 & 1/16)
+                {960, 540}, {240, 135},     // 3840x2160 (1/4 & 1/16)
+                {860, 360}, {215, 90}}}) {  // 3440x1440 (1/4 & 1/16)
+        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+            .old_format = reshade::api::format::r8g8b8a8_typeless,
+            .new_format = reshade::api::format::r16g16b16a16_float,
+            .ignore_size = false,
+            .use_resource_view_cloning = true,
+            .use_resource_view_hot_swap = false,
+            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+            .dimensions = {.width = blur_w, .height = blur_h, .depth = 1},
+            .usage_include = reshade::api::resource_usage::render_target,
+        });
+      }
 
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
