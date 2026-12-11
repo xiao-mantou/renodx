@@ -1555,6 +1555,21 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
         });
       }
 
+      // 1/4-resolution popup backdrop blur RTs (480x270 at 1080p: 0x0DA7B0AA ->
+      // 0x6F9845EF -> 0x0745D654 -> 0x1BF90CDB) receive linear HDR from
+      // UI_COMPOSITE; without FP16 upgrade they quantize darks to 8-bit linear
+      // bands and clip >1.0 highlights.
+      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+          .old_format = reshade::api::format::r8g8b8a8_typeless,
+          .new_format = reshade::api::format::r16g16b16a16_float,
+          .ignore_size = false,
+          .use_resource_view_cloning = true,
+          .use_resource_view_hot_swap = false,
+          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+          .dimensions = {.width = 480, .height = 270, .depth = 1},
+          .usage_include = reshade::api::resource_usage::render_target,
+      });
+
       renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
         .old_format = reshade::api::format::r8g8b8a8_unorm,
         .new_format = reshade::api::format::r16g16b16a16_float,
