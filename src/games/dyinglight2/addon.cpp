@@ -445,6 +445,12 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   const auto bb_desc = device->get_resource_desc(bb);
   if (bb_desc.texture.width < 16u || bb_desc.texture.height < 16u) return;
 
+  static uint32_t dl2_last_upgrade_w = 0;
+  static uint32_t dl2_last_upgrade_h = 0;
+  if (bb_desc.texture.width == dl2_last_upgrade_w && bb_desc.texture.height == dl2_last_upgrade_h) return;
+  dl2_last_upgrade_w = bb_desc.texture.width;
+  dl2_last_upgrade_h = bb_desc.texture.height;
+
   auto infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
   std::vector<std::pair<int16_t, int16_t>> blur_sizes;
   for (const float scale : {1.0f, 0.77f, 2.0f / 3.0f, 0.58f, 0.50f, 1.0f / 3.0f}) {
@@ -1582,18 +1588,15 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // (LUT, index 1). Upgrade both in-place with hot_swap=true (DX12
       // cloning is unsupported/crashes) so >1.0 HDR highlights survive to
       // 0xAD085E81.
-      for (const int32_t color_chain_index : {0, 1, 2}) {
-        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-            .old_format = reshade::api::format::r8g8b8a8_typeless,
-            .new_format = reshade::api::format::r16g16b16a16_float,
-            .index = color_chain_index,
-            .ignore_size = false,
-            .use_resource_view_cloning = true,
-            .use_resource_view_hot_swap = false,
-            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-            .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
-        });
-      }
+      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+          .old_format = reshade::api::format::r8g8b8a8_typeless,
+          .new_format = reshade::api::format::r16g16b16a16_float,
+          .ignore_size = false,
+          .use_resource_view_cloning = true,
+          .use_resource_view_hot_swap = false,
+          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+          .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
+      });
 
       // Note: 1/4 & 1/16 UI/popup/Survivor-Sense blur RTs are appended dynamically
       // per active swapchain resolution in OnDl2ProbeInitSwapchain via
