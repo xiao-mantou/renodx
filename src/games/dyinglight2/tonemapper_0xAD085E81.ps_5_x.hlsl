@@ -25,9 +25,8 @@ void main(
   float4 fDest;
 
   r0.xyzw = t0.SampleLevel(s0_s, v1.xy, 0).xyzw;
-  r0.xyz = log2(abs(r0.xyz));
+  r0.xyz = max(0.f, r0.xyz);
   o0.w = r0.w;
-  r0.xyz = cb0[0].xxx * r0.xyz;
-  o0.xyz = exp2(r0.xyz);
+  o0.xyz = (r0.xyz > 0.f) ? exp2(cb0[0].xxx * log2(r0.xyz)) : 0.f;
   return;
 }

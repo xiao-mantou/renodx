@@ -33,10 +33,14 @@ void main(
   const float2 uv_t1 = float2(px) * cb0[1].xy;
   const float2 uv_t0 = uv_t1 - cb0[0].xy;
 
-  const float w00 = t1.SampleLevel(s1_s, uv_t1, 0).x * cb0[1].w + cb0[1].z;
-  const float w10 = t1.SampleLevel(s1_s, uv_t1, 0, int2(1, 0)).x * cb0[1].w + cb0[1].z;
-  const float w01 = t1.SampleLevel(s1_s, uv_t1, 0, int2(0, 1)).x * cb0[1].w + cb0[1].z;
-  const float w11 = t1.SampleLevel(s1_s, uv_t1, 0, int2(1, 1)).x * cb0[1].w + cb0[1].z;
+  float w00 = t1.SampleLevel(s1_s, uv_t1, 0).x * cb0[1].w + cb0[1].z;
+  float w10 = t1.SampleLevel(s1_s, uv_t1, 0, int2(1, 0)).x * cb0[1].w + cb0[1].z;
+  float w01 = t1.SampleLevel(s1_s, uv_t1, 0, int2(0, 1)).x * cb0[1].w + cb0[1].z;
+  float w11 = t1.SampleLevel(s1_s, uv_t1, 0, int2(1, 1)).x * cb0[1].w + cb0[1].z;
+  w00 = isfinite(w00) ? w00 : 0.f;
+  w10 = isfinite(w10) ? w10 : 0.f;
+  w01 = isfinite(w01) ? w01 : 0.f;
+  w11 = isfinite(w11) ? w11 : 0.f;
 
   const float4 r = t0.GatherRed(s0_s, uv_t0);
   const float4 g = t0.GatherGreen(s0_s, uv_t0);

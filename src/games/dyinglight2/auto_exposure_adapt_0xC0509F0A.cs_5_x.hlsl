@@ -81,9 +81,6 @@ void main(
     const bool reset_history = !isfinite(prev_raw) || (prev_raw == -1.0f) || (cb0[1].w > 0.f);
     float curr = target_exposure;
     float prev = reset_history ? target_exposure : ((cb0[2].x > 0.f) ? prev_raw : target_exposure);
-    if (reset_history) {
-      prev = target_exposure;
-    }
 
     const float prev_p = exp2(0.125f * log2(max(1e-12f, abs(prev))));
     const float curr_p = exp2(0.125f * log2(max(1e-12f, abs(curr))));
@@ -96,7 +93,9 @@ void main(
     adapted = max(cb0[1].z, adapted);
     adapted = min(cb0[1].y, adapted);
     if (!isfinite(adapted)) {
-      adapted = clamp(target_exposure, cb0[1].z, cb0[1].y);
+      const float lo = min(cb0[1].z, cb0[1].y);
+      const float hi = max(cb0[1].z, cb0[1].y);
+      adapted = clamp(target_exposure, lo, hi);
     }
 
     u0[uint2(0u, 0u)] = float4(adapted, adapted, adapted, adapted);

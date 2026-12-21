@@ -29,7 +29,7 @@ void main(
 
   r0.xy = float2(-0.5,-0.5) + v2.xy;
   r0.z = max(abs(r0.x), abs(r0.y));
-  r0.z = 1 / r0.z;
+  r0.z = 1 / max(r0.z, 1e-6f);
   r0.w = min(abs(r0.x), abs(r0.y));
   r0.z = r0.w * r0.z;
   r0.w = r0.z * r0.z;

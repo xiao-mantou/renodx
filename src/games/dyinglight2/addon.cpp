@@ -394,6 +394,15 @@ void OnPresetOff() {
       {"ToneMapType", 0.f},
       {"CustomAutoExposurePower", 1.f},
       {"CustomAeMinMult", 1.f},
+      {"CustomAeStrength", 1.f},
+      {"CustomPeakRolloffType", 0.f},
+      {"CustomPeakRolloffStart", 0.f},
+      {"ColorGradeHueCorrectionMethod", 0.f},
+      {"ColorGradeHueCorrection", 0.f},
+      {"ColorGradeLUTStrength", 1.f},
+      {"CustomBloomStrength", 1.f},
+      {"CustomLensDirt", 1.f},
+      {"CustomUiProbe", 0.f},
       {"ToneMapPeakNits", 203.f},
       {"ToneMapGameNits", 203.f},
       {"ToneMapUINits", 203.f},
@@ -493,9 +502,13 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   const auto bb_desc = device->get_resource_desc(bb);
   if (bb_desc.texture.width < 16u || bb_desc.texture.height < 16u) return;
 
+  static reshade::api::device* dl2_last_upgrade_device = nullptr;
   static uint32_t dl2_last_upgrade_w = 0;
   static uint32_t dl2_last_upgrade_h = 0;
-  if (bb_desc.texture.width == dl2_last_upgrade_w && bb_desc.texture.height == dl2_last_upgrade_h) return;
+  if (device == dl2_last_upgrade_device
+      && bb_desc.texture.width == dl2_last_upgrade_w
+      && bb_desc.texture.height == dl2_last_upgrade_h) return;
+  dl2_last_upgrade_device = device;
   dl2_last_upgrade_w = bb_desc.texture.width;
   dl2_last_upgrade_h = bb_desc.texture.height;
 
@@ -1185,6 +1198,7 @@ void OnDl2BindRenderTargets(
     const reshade::api::resource_view* rtvs,
     reshade::api::resource_view /*dsv*/) {
   if (cmd_list == nullptr) return;
+  if (custom_ui_probe < 0.5f && dl2_log_render_targets < 0.5f) return;
   const std::scoped_lock lock(dl2_probe_mutex);
   if (count == 0 || rtvs == nullptr) {
     dl2_current_rtv.erase(reinterpret_cast<uint64_t>(cmd_list));
@@ -1363,6 +1377,7 @@ void OnDestroyDl2Dx11AuditSwapchain(reshade::api::swapchain* /*swapchain*/, bool
 // and 0x3E36DA5B outputs >1.0, (1 - dest) becomes negative and turns highlights
 // purple/inverted. Switch those pipelines to safe additive (one + one).
 static std::mutex dl2_blend_mutex;
+static std::atomic<uint32_t> dl2_blend_replacement_count{0};
 static renodx::utils::cross_addon::unordered_map<uint64_t, uint64_t> dl2_blend_replacement_pipelines;
 static renodx::utils::cross_addon::unordered_map<uint64_t, uint32_t> dl2_pipeline_ps_hashes;
 
@@ -1479,6 +1494,7 @@ void OnInitDl2Pipeline(
     {
       const std::scoped_lock lock(dl2_blend_mutex);
       dl2_blend_replacement_pipelines[pipeline.handle] = replacement.handle;
+      dl2_blend_replacement_count.fetch_add(1, std::memory_order_release);
     }
     std::stringstream s;
     s << "[RenoDX] DL2 init_pipeline: created additive replacement PSO for one_minus_dest_color (ps="
@@ -1551,6 +1567,7 @@ void OnBindDl2Pipeline(
   }
 
   if (shader_injection.tone_map_type < 0.5f) return;
+  if (dl2_blend_replacement_count.load(std::memory_order_acquire) == 0) return;
 
   uint64_t replacement_handle = 0;
   {
@@ -1577,6 +1594,7 @@ void OnDestroyDl2Pipeline(reshade::api::device* device, reshade::api::pipeline p
         it != dl2_blend_replacement_pipelines.end()) {
       replacement_handle = it->second;
       dl2_blend_replacement_pipelines.erase(it);
+      dl2_blend_replacement_count.fetch_sub(1, std::memory_order_release);
     }
   }
   if (replacement_handle != 0 && device != nullptr) {
@@ -1679,7 +1697,6 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
     case DLL_PROCESS_DETACH:
       DisarmDl2Dx11Audit();
       reshade::unregister_event<reshade::addon_event::init_device>(OnInitDevice);
-      reshade::unregister_addon(h_module);
       break;
   }
 
@@ -1796,6 +1813,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
                                           ? filtered_custom_shaders
                                           : custom_shaders;
   renodx::mods::shader::Use(fdw_reason, active_custom_shaders, &shader_injection);
+
+  if (fdw_reason == DLL_PROCESS_DETACH) {
+    reshade::unregister_addon(h_module);
+  }
 
   return TRUE;
 }
