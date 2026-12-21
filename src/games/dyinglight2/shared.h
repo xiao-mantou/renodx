@@ -26,6 +26,7 @@ struct ShaderInjectData {
   float custom_peak_rolloff_start;
   float custom_hue_correction_method;
   float custom_hue_correction;
+  float custom_ae_strength;
 };
 
 #ifndef __cplusplus
@@ -57,6 +58,7 @@ cbuffer shader_injection : register(b13) {
 #define CUSTOM_PEAK_ROLLOFF_START              shader_injection.custom_peak_rolloff_start
 #define CUSTOM_HUE_CORRECTION_METHOD           shader_injection.custom_hue_correction_method
 #define CUSTOM_HUE_CORRECTION                  shader_injection.custom_hue_correction
+#define CUSTOM_AE_STRENGTH                     shader_injection.custom_ae_strength
 
 #include "../../shaders/renodx.hlsl"
 

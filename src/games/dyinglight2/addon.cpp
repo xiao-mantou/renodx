@@ -100,6 +100,18 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
     },
     new renodx::utils::settings::Setting{
+        .key = "CustomAeStrength",
+        .binding = &shader_injection.custom_ae_strength,
+        .default_value = 1.0f,
+        .label = "Auto Exposure Strength",
+        .section = "Tone Mapping",
+        .tooltip = "EV-space damping on target_exposure around sqrt(min*max) in 0xC0509F0A (1.00 = vanilla; lower values reduce overcast/sky vs horizon brightness swings).",
+        .min = 0.0f,
+        .max = 1.0f,
+        .format = "%.2f",
+        .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
+    },
+    new renodx::utils::settings::Setting{
         .key = "CustomPeakRolloffType",
         .binding = &shader_injection.custom_peak_rolloff_type,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
