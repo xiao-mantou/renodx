@@ -66,6 +66,16 @@ void main(
         target_exposure = floor_anchor * sqrt(ratio);
       }
     }
+    if (RENODX_TONE_MAP_TYPE != 0.f && CUSTOM_AE_MAX_DIV > 1.f) {
+      const float ae_min = max(cb0[1].z, 1e-6f);
+      const float ae_max = max(cb0[1].y, ae_min);
+      const float ceil_anchor = max(ae_max / CUSTOM_AE_MAX_DIV, ae_min);
+      if (target_exposure > ceil_anchor && ceil_anchor > 1e-6f) {
+        const float clamped_target = min(target_exposure, ae_max);
+        const float ratio = max(clamped_target / ceil_anchor, 1.f);
+        target_exposure = ceil_anchor * sqrt(ratio);
+      }
+    }
     if (RENODX_TONE_MAP_TYPE != 0.f && CUSTOM_AE_STRENGTH < 0.999f) {
       const float ae_min = max(cb0[1].z, 1e-6f);
       const float ae_max = max(cb0[1].y, ae_min);
