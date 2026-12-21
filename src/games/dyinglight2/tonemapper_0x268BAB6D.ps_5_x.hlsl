@@ -49,6 +49,8 @@ void main(
 
   const float3 tint = VanillaWhiteBalanceTint(WhiteTemperatureK);
 
+  const float3 color_pre_lut = color;
+
   // lines 46-53: sRGB encode, written the way the dump writes it
   {
     const float3 high = exp2(0.416666657f * log2(abs(color)));
@@ -66,6 +68,10 @@ void main(
     const float3 high = exp2(2.4000001f * log2(abs(color * 0.947867274f + 0.0521326996f)));
     const float3 low = 0.0773993805f * color;
     color = (0.0404499993f >= color) ? low : high;
+  }
+
+  if (RENODX_TONE_MAP_TYPE != 0.f && CUSTOM_LUT_STRENGTH < 0.999f) {
+    color = lerp(color_pre_lut, color, saturate(CUSTOM_LUT_STRENGTH));
   }
 
   // lines 63-70: luminance-preserving white balance

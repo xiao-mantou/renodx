@@ -27,6 +27,9 @@ struct ShaderInjectData {
   float custom_hue_correction_method;
   float custom_hue_correction;
   float custom_ae_strength;
+  float custom_lut_strength;
+  float custom_lens_dirt;
+  float custom_bloom_strength;
 };
 
 #ifndef __cplusplus
@@ -59,6 +62,9 @@ cbuffer shader_injection : register(b13) {
 #define CUSTOM_HUE_CORRECTION_METHOD           shader_injection.custom_hue_correction_method
 #define CUSTOM_HUE_CORRECTION                  shader_injection.custom_hue_correction
 #define CUSTOM_AE_STRENGTH                     shader_injection.custom_ae_strength
+#define CUSTOM_LUT_STRENGTH                    shader_injection.custom_lut_strength
+#define CUSTOM_LENS_DIRT                       shader_injection.custom_lens_dirt
+#define CUSTOM_BLOOM_STRENGTH                  shader_injection.custom_bloom_strength
 
 #include "../../shaders/renodx.hlsl"
 
