@@ -206,18 +206,6 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
     },
     new renodx::utils::settings::Setting{
-        .key = "CustomVolumetricFog",
-        .binding = &shader_injection.custom_volumetric_fog,
-        .default_value = 1.0f,
-        .label = "Volumetric Fog",
-        .section = "Effects",
-        .tooltip = "Scales 3D volumetric fog alpha in 0xEB0D2084 (1.00 = vanilla; lower values reduce hazy grey veil).",
-        .min = 0.0f,
-        .max = 1.0f,
-        .format = "%.2f",
-        .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
-    },
-    new renodx::utils::settings::Setting{
         .key = "CustomUiProbe",
         .binding = &custom_ui_probe,
         .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
@@ -427,7 +415,6 @@ void OnPresetOff() {
       {"ColorGradeLUTStrength", 1.f},
       {"CustomBloomStrength", 1.f},
       {"CustomLensDirt", 1.f},
-      {"CustomVolumetricFog", 1.f},
       {"CustomUiProbe", 0.f},
       {"ToneMapPeakNits", 203.f},
       {"ToneMapGameNits", 203.f},
@@ -543,6 +530,8 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   // targets (0x3E36DA5B / 0x268BAB6D / UI_COMPOSITE) instead of locking by
   // creation ordinal (which drifts on save reload) or using ANY/BACK_BUFFER
   // (which collides with DLSS-scaled internal G-Buffers such as 1485x835 at 1440p).
+  // The broad 1/4 & 1/16 blur_sizes rules were removed because they collided
+  // with 16+ r8g8b8a8_typeless shadow/AO/lighting targets (e.g. 149x112 at 1024x768).
   infos.push_back({
       .old_format = reshade::api::format::r8g8b8a8_typeless,
       .new_format = reshade::api::format::r16g16b16a16_float,
@@ -555,32 +544,6 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
                      .depth = 1},
       .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
   });
-  std::vector<std::pair<int16_t, int16_t>> blur_sizes;
-  for (const float scale : {1.0f, 0.77f, 2.0f / 3.0f, 0.58f, 0.50f, 1.0f / 3.0f}) {
-    const auto render_w = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_desc.texture.width) * scale)));
-    const auto render_h = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_desc.texture.height) * scale)));
-    const auto quarter_w = static_cast<int16_t>(std::max<uint32_t>(1u, (render_w + 3u) / 4u));
-    const auto quarter_h = static_cast<int16_t>(std::max<uint32_t>(1u, (render_h + 3u) / 4u));
-    const auto sixteenth_w = static_cast<int16_t>(std::max<int16_t>(1, (quarter_w + 3) / 4));
-    const auto sixteenth_h = static_cast<int16_t>(std::max<int16_t>(1, (quarter_h + 3) / 4));
-    for (const auto& sz : {std::pair{quarter_w, quarter_h}, std::pair{sixteenth_w, sixteenth_h}}) {
-      if (std::find(blur_sizes.begin(), blur_sizes.end(), sz) == blur_sizes.end()) {
-        blur_sizes.push_back(sz);
-      }
-    }
-  }
-  for (const auto& [blur_w, blur_h] : blur_sizes) {
-    infos.push_back({
-        .old_format = reshade::api::format::r8g8b8a8_typeless,
-        .new_format = reshade::api::format::r16g16b16a16_float,
-        .ignore_size = false,
-        .use_resource_view_cloning = true,
-        .use_resource_view_hot_swap = false,
-        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-        .dimensions = {.width = blur_w, .height = blur_h, .depth = 1},
-        .usage_include = reshade::api::resource_usage::render_target,
-    });
-  }
   renodx::utils::resource::upgrade::SetUpgradeInfos(device, infos);
 }
 

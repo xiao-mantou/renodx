@@ -31,7 +31,6 @@ struct ShaderInjectData {
   float custom_lens_dirt;
   float custom_bloom_strength;
   float custom_ae_max_div;
-  float custom_volumetric_fog;
 };
 
 #ifndef __cplusplus
@@ -68,7 +67,6 @@ cbuffer shader_injection : register(b13) {
 #define CUSTOM_LENS_DIRT                       shader_injection.custom_lens_dirt
 #define CUSTOM_BLOOM_STRENGTH                  shader_injection.custom_bloom_strength
 #define CUSTOM_AE_MAX_DIV                      shader_injection.custom_ae_max_div
-#define CUSTOM_VOLUMETRIC_FOG                  shader_injection.custom_volumetric_fog
 
 #include "../../shaders/renodx.hlsl"
 
