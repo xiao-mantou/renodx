@@ -1680,15 +1680,18 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // (LUT, index 1). Upgrade both in-place with hot_swap=true (DX12
       // cloning is unsupported/crashes) so >1.0 HDR highlights survive to
       // 0xAD085E81.
-      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-          .old_format = reshade::api::format::r8g8b8a8_typeless,
-          .new_format = reshade::api::format::r16g16b16a16_float,
-          .ignore_size = false,
-          .use_resource_view_cloning = true,
-          .use_resource_view_hot_swap = false,
-          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-          .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
-      });
+      for (const int32_t color_chain_index : {0, 1, 2}) {
+        renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
+            .old_format = reshade::api::format::r8g8b8a8_typeless,
+            .new_format = reshade::api::format::r16g16b16a16_float,
+            .index = color_chain_index,
+            .ignore_size = false,
+            .use_resource_view_cloning = true,
+            .use_resource_view_hot_swap = false,
+            .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::BACK_BUFFER,
+            .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
+        });
+      }
 
       // Note: 1/4 & 1/16 UI/popup/Survivor-Sense blur RTs are appended dynamically
       // per active swapchain resolution in OnDl2ProbeInitSwapchain via
