@@ -388,7 +388,7 @@ renodx::utils::settings::Settings settings = {
         .label = "Disable Core Shader",
         .section = "Diagnostics",
         .tooltip = "Needs a restart. Loads every replacement except the selected one. Use it to find which step of the color chain breaks brightness instead of reverting files.",
-        .labels = {"None", "0x3E36DA5B ToneMap", "0x268BAB6D LUT", "0xAD085E81 Gamma", "0xBFFC45AC Blit"},
+        .labels = {"None", "0x3E36DA5B ToneMap", "0x268BAB6D LUT", "0xAD085E81 Gamma", "0xBFFC45AC Blit", "0xEB0D2084 Fog", "0xC0509F0A AE Adapt", "0x579DE1D7 AE Extract", "0x78142288 Bloom"},
     },
     new renodx::utils::settings::Setting{
         .value_type = renodx::utils::settings::SettingValueType::BUTTON,
@@ -1772,6 +1772,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       0x268BAB6D,  // LUT / grade
       0xAD085E81,  // gamma (pow)
       0xBFFC45AC,  // blit
+      0xEB0D2084,  // volumetric fog
+      0xC0509F0A,  // auto exposure adapt
+      0x579DE1D7,  // auto exposure extract
+      0x78142288,  // bloom
   };
   static renodx::mods::shader::CustomShaders no_custom_shaders = {};
   static renodx::mods::shader::CustomShaders filtered_custom_shaders = {};

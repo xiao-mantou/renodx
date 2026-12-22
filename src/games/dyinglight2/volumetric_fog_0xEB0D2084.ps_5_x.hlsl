@@ -50,8 +50,9 @@ void main(
   r0.z = max(0.00100000005f, r1.y);
   r0.z = cb0[1].w * r0.z;
   r0.w = 1.f - exp2(-1.44269502f * r0.z);
-  r0.x = (r0.x * r0.w) / r0.z;
-  r0.x = cb0[4].y / (r0.x * cb0[4].x + cb0[4].y);
+  r0.x = (abs(r0.z) > 1e-6f) ? ((r0.x * r0.w) / r0.z) : 0.f;
+  const float fog_denom = r0.x * cb0[4].x + cb0[4].y;
+  r0.x = (abs(fog_denom) > 1e-6f) ? (cb0[4].y / fog_denom) : 1.f;
   o0.w = saturate(1.f - r0.x);
 
   if (abs(r0.y) < 100.f) {
