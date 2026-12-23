@@ -40,11 +40,13 @@ Env: DX12, Windowed, no-DLSS baseline (`src/games/dyinglight2`, branch `dl2-rewr
 - `480x270` blur RT upgrade is currently hardcoded for 1080p (`1/4` res); generalize for 1440p/4K later.
 - `0x80C96448` rain/screen glare intensity (check per-frame call count vs `0x78142288` dirt).
 
-## 5. Missing Shadows Root Cause (2026-12-23, `f330700c`)
-- **Symptom**: Missing directional cast shadows on ground (`p90/p10 = 1.58` vs vanilla `3.26`, `corr = 0.469` on concrete patch; persisted across `Dx11CustomShaders=0`, `Dx11ResourceUpgrades=0`, `Dx11BlendPatch=0`, `HDR10`, `scRGB`, `f45a107b..57a27a24`).
-- **Root Cause (CONFIRMED)**: Even with `Dx11CustomShaders=0`, `addon.cpp` unconditionally called `renodx::mods::shader::Use(...)`, whose `OnCreatePipelineLayout` mutated DX12 root signatures in-place (`root_dwords: 6 => 30`, `4 => 28` injecting `cbuffer b13`), breaking DL2's shadow/lighting pipeline layouts.
-- **Proof (`f330700c`)**: Skipping `renodx::mods::shader::Use(...)` when `Dx11CustomShaders=0` immediately restored ground shadows.
-- **Fix options**:
-  1. `expected_constant_buffer_space = 50` at `DLL_PROCESS_ATTACH` (already set in `OnInitDevice` for DX12) + `on_create_pipeline_layout` allowlist/filter (like `deadspace/pipeline_layouts.md`) so only replacement shader root signatures get `b13`.
-  2. Test `renodx::mods::shader::use_pipeline_layout_cloning` / `resource_tag_offset` vs explicit layout allowlist (note: `deadspace` crashed with `use_pipeline_layout_cloning`).
-  3. Revert `57a27a24` (`SetUseHDR10(false)` scRGB) back to `SetUseHDR10(true)` (`HDR10_ST2084` / `ENCODING_PQ`) — `DEBUG_LOG` §2 notes scRGB caused top-bottom split.
+## 5. Missing Shadows Root Cause & Fix (2026-12-23, `f330700c` -> `1e88569b`)
+- **Symptom**: Missing directional cast shadows on ground (`p90/p10 = 1.58` vs vanilla `3.26`, `corr = 0.469` on concrete patch; persisted across `Dx11CustomShaders=0` before `f330700c`, `Dx11ResourceUpgrades=0`, `Dx11BlendPatch=0`, `HDR10`, `scRGB`, `f45a107b..57a27a24`).
+- **Root Cause (CONFIRMED)**: `mods::shader::OnCreatePipelineLayout` mutated DL2's small DX12 root signatures (`size <= 5`, 54× `size=3`, 2× `size=2`, 1× `size=2`, 1× `size=5`). Even shrinking injection from 24-DWORD push constants to a 2-DWORD root CBV (`c0cb8e03`) still broke shadows.
+- **Proof**:
+  - `f330700c`: Skipping `renodx::mods::shader::Use(...)` restored shadows immediately.
+  - `1e88569b` (`Dx12InjectFilter` binary search):
+    - `1` (`Skip 25`) & `2` (`Skip 17`) crashed (custom shaders use the large shared root signatures).
+    - `5` (`Skip <= 5`) restored shadows with zero crashes.
+- **Fix**: Keep `renodx::mods::shader::use_root_signature_cbv = true` (2-DWORD root CBV) and reject `params.size() <= 5u` in `on_create_pipeline_layout` along with the `(total_dwords + 2u) <= 64u` budget check. Removed temporary `Dx12InjectFilter` toggle and layout shape logging.
+- **Upgrade Rules**: Keep exact dynamic `{bb_w, bb_h, 1}` rules in `OnDl2ProbeInitSwapchain` (avoids both `index={0,1,2}` reload drift and broad `1/4`/`1/16` collisions).
