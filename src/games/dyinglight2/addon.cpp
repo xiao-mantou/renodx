@@ -526,12 +526,11 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   dl2_last_upgrade_h = bb_desc.texture.height;
 
   auto infos = renodx::mods::swapchain::v2::resource_upgrade_infos;
-  // Match exact active backbuffer size for the 0x1ccc RGBA8_TYPELESS color-chain
-  // targets (0x3E36DA5B / 0x268BAB6D / UI_COMPOSITE) instead of locking by
-  // creation ordinal (which drifts on save reload) or using ANY/BACK_BUFFER
-  // (which collides with DLSS-scaled internal G-Buffers such as 1485x835 at 1440p).
-  // The broad 1/4 & 1/16 blur_sizes rules were removed because they collided
-  // with 16+ r8g8b8a8_typeless shadow/AO/lighting targets (e.g. 149x112 at 1024x768).
+  // Lock all DX12 RGBA8 upgrade rules to exact active backbuffer dimensions so
+  // non-backbuffer G-Buffer, shadow, AO, reflection, and DLSS-scaled targets are
+  // never upgraded to FP16, while avoiding creation-order index drift on reload.
+  const int16_t bb_w = static_cast<int16_t>(bb_desc.texture.width);
+  const int16_t bb_h = static_cast<int16_t>(bb_desc.texture.height);
   infos.push_back({
       .old_format = reshade::api::format::r8g8b8a8_typeless,
       .new_format = reshade::api::format::r16g16b16a16_float,
@@ -539,10 +538,27 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
       .use_resource_view_cloning = true,
       .use_resource_view_hot_swap = false,
       .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-      .dimensions = {.width = static_cast<int16_t>(bb_desc.texture.width),
-                     .height = static_cast<int16_t>(bb_desc.texture.height),
-                     .depth = 1},
+      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
       .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
+  });
+  infos.push_back({
+      .old_format = reshade::api::format::r8g8b8a8_unorm,
+      .new_format = reshade::api::format::r16g16b16a16_float,
+      .ignore_size = false,
+      .use_resource_view_cloning = true,
+      .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
+      .usage_include = reshade::api::resource_usage::render_target,
+  });
+  infos.push_back({
+      .old_format = reshade::api::format::r8g8b8a8_unorm_srgb,
+      .new_format = reshade::api::format::r16g16b16a16_float,
+      .ignore_size = false,
+      .use_resource_view_cloning = true,
+      .use_resource_view_hot_swap = true,
+      .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
+      .usage_include = reshade::api::resource_usage::render_target,
   });
   renodx::utils::resource::upgrade::SetUpgradeInfos(device, infos);
 }
@@ -1418,6 +1434,7 @@ bool OnCreateDl2Pipeline(
   }
 
   if (blend_desc == nullptr) return false;
+  if (ps_hash != 0x78142288 && ps_hash != 0x80C96448) return false;
 
   bool modified = false;
   for (uint32_t rt = 0; rt < 8; ++rt) {
@@ -1470,6 +1487,7 @@ void OnInitDl2Pipeline(
   }
 
   if (orig_blend == nullptr || blend_subobject_index == UINT32_MAX) return;
+  if (ps_hash != 0x78142288 && ps_hash != 0x80C96448) return;
 
   reshade::api::blend_desc patched_blend = *orig_blend;
   bool needs_patch = false;
@@ -1659,34 +1677,10 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
       // (LUT, index 1). Upgrade both in-place with hot_swap=true (DX12
       // cloning is unsupported/crashes) so >1.0 HDR highlights survive to
       // 0xAD085E81.
-      // Note: the backbuffer-sized 0x1ccc r8g8b8a8_typeless color-chain targets
-      // (0x3E36DA5B, 0x268BAB6D, UI_COMPOSITE) and the 1/4 & 1/16 UI/popup/
-      // Survivor-Sense blur RTs are appended dynamically per active swapchain
-      // resolution in OnDl2ProbeInitSwapchain via SetUpgradeInfos. That avoids
-      // both creation-order ordinal drift (index=0,1,2) and collisions with
-      // DLSS-scaled internal G-Buffers (e.g. 1485x835 at 2560x1440).
-
-      renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-        .old_format = reshade::api::format::r8g8b8a8_unorm,
-        .new_format = reshade::api::format::r16g16b16a16_float,
-        .ignore_size = false,
-        .use_resource_view_cloning = true,
-                .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-        .usage_include = reshade::api::resource_usage::render_target,
-            });
-            renodx::mods::swapchain::v2::resource_upgrade_infos.push_back({
-        .old_format = reshade::api::format::r8g8b8a8_unorm_srgb,
-        .new_format = reshade::api::format::r16g16b16a16_float,
-        .ignore_size = false,
-        .use_resource_view_cloning = true,
-        // Back to the cf8c37ce value. Hot swap is what keeps the game's own
-        // sRGB view pointing at the FP16 clone; with cloning instead, the final
-        // composite the swapchain proxy samples came out as a white, untextured
-        // image.
-        .use_resource_view_hot_swap = true,
-                .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-        .usage_include = reshade::api::resource_usage::render_target,
-            });
+      // Note: all DX12 RGBA8 upgrade rules (0x1ccc typeless, unorm, unorm_srgb)
+      // are appended dynamically in OnDl2ProbeInitSwapchain locked to exact active
+      // backbuffer dimensions via SetUpgradeInfos. That avoids both creation-order
+      // ordinal drift and collisions with smaller shadow/AO/G-Buffer/DLSS targets.
 
       reshade::register_event<reshade::addon_event::init_device>(OnInitDevice);
       break;
