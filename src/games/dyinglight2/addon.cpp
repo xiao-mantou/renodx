@@ -51,7 +51,7 @@ float dl2_enable_custom_shaders = 1.f;
 // Diagnostic switch: logs the first large render targets a device creates, so
 // the real scene-target format is readable from ReShade.log instead of being
 // inferred from the swapchain format.
-float dl2_log_render_targets = 1.f;
+float dl2_log_render_targets = 0.f;
 
 // Diagnostic switch: 0 keeps every replacement, 1..4 loads everything except
 // one of the four core color-path shaders, so a broken step can be isolated
@@ -421,7 +421,7 @@ renodx::utils::settings::Settings settings = {
         .key = "Dx11LogRenderTargets",
         .binding = &dl2_log_render_targets,
         .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
-        .default_value = 1.f,
+        .default_value = 0.f,
         .label = "Log Render Targets",
         .section = "Diagnostics",
         .tooltip = "Logs the first 24 large DX11 render targets with their real format, so the scene-target format can be verified against the resource upgrade list.",
@@ -606,21 +606,33 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
         .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
         .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
     });
-    // Restore only the single exact native 1/4-res popup/pause backdrop blur
-    // RT (e.g. 480x270 at 1080p) to fix 8-bit linear banding in 0x1BF90CDB
-    // without re-introducing the broad DLSS 1/4 + 1/16 blur_sizes collisions.
-    const int16_t quarter_w = static_cast<int16_t>(std::max<int>(1, (bb_w + 3) / 4));
-    const int16_t quarter_h = static_cast<int16_t>(std::max<int>(1, (bb_h + 3) / 4));
-    infos.push_back({
-        .old_format = reshade::api::format::r8g8b8a8_typeless,
-        .new_format = reshade::api::format::r16g16b16a16_float,
-        .ignore_size = false,
-        .use_resource_view_cloning = true,
-        .use_resource_view_hot_swap = false,
-        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-        .dimensions = {.width = quarter_w, .height = quarter_h, .depth = 1},
-        .usage_include = reshade::api::resource_usage::render_target,
-    });
+    // Upgrade only the exact 1/4-res popup/pause backdrop blur RTs
+    // (usage=0x1cc4, no UAV) across Native/TAA/DLAA and every verified
+    // DLSS/FSR/XeSS scale factor (1.0, 1/1.3, 2/3, 1/1.7, 0.58, 0.5, 1/2.3, 1/3).
+    // Matching usage=0x1cc4 strictly avoids all 0x1ccc UAV targets and 1/16 RTs.
+    std::vector<std::pair<int16_t, int16_t>> quarter_blur_sizes;
+    for (const double scale : {1.0, 1.0 / 1.3, 2.0 / 3.0, 1.0 / 1.7, 0.58, 0.5, 1.0 / 2.3, 1.0 / 3.0}) {
+      const auto render_w = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_w) * scale)));
+      const auto render_h = std::max<uint32_t>(16u, static_cast<uint32_t>(std::lround(static_cast<double>(bb_h) * scale)));
+      const auto qw = static_cast<int16_t>(std::max<uint32_t>(1u, (render_w + 3u) / 4u));
+      const auto qh = static_cast<int16_t>(std::max<uint32_t>(1u, (render_h + 3u) / 4u));
+      const std::pair<int16_t, int16_t> sz{qw, qh};
+      if (std::find(quarter_blur_sizes.begin(), quarter_blur_sizes.end(), sz) == quarter_blur_sizes.end()) {
+        quarter_blur_sizes.push_back(sz);
+      }
+    }
+    for (const auto& [qw, qh] : quarter_blur_sizes) {
+      infos.push_back({
+          .old_format = reshade::api::format::r8g8b8a8_typeless,
+          .new_format = reshade::api::format::r16g16b16a16_float,
+          .ignore_size = false,
+          .use_resource_view_cloning = true,
+          .use_resource_view_hot_swap = false,
+          .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+          .dimensions = {.width = qw, .height = qh, .depth = 1},
+          .usage = static_cast<reshade::api::resource_usage>(0x1cc4),
+      });
+    }
   }
   if (upgrade_mode == 1 || upgrade_mode == 3) {
     infos.push_back({
