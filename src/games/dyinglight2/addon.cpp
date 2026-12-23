@@ -1666,13 +1666,14 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
 
       renodx::mods::shader::allow_multiple_push_constants = true;
       renodx::mods::shader::force_pipeline_cloning = true;
-      // Only inject cbuffer b13 into small post-process/UI DX12 root signatures
-      // (observed sizes: 2, 3, 5) while skipping DL2's large scene/shadow/RT
-      // layouts (observed sizes: 9, 13, 17, 25) and enforcing the 64-DWORD limit.
+      // Inject b13 via a 2-DWORD root CBV instead of 24-DWORD push constants so
+      // DL2's shared large root signatures (sizes 9, 13, 17, 25 used by both
+      // lighting/shadow passes and 0xC0509F0A/0x579DE1D7/0xF34DDC49) fit safely
+      // without exceeding the 64-DWORD budget or corrupting shadow bindings.
+      renodx::mods::shader::use_root_signature_cbv = true;
       renodx::mods::shader::on_create_pipeline_layout =
           [](reshade::api::device* device, std::span<reshade::api::pipeline_layout_param> params) {
             if (device == nullptr || device->get_api() != reshade::api::device_api::d3d12) return true;
-            if (params.size() > 6) return false;
             uint32_t total_dwords = 0;
             for (const auto& param : params) {
               switch (param.type) {
@@ -1688,8 +1689,7 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
                   break;
               }
             }
-            constexpr uint32_t kInjectionDwords = sizeof(ShaderInjectData) / sizeof(float);
-            return (total_dwords + kInjectionDwords) <= 64u;
+            return (total_dwords + 2u) <= 64u;
           };
       // Match the register used by shared.h (b13, space50 for DX12). The old
       // DX12 path set this explicitly; leaving it at the auto-selected b0
