@@ -41,8 +41,8 @@ float4 main(float4 vpos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
   // Leave the clamp open: the tone mapper upstream already handled the user
   // peak, and compressing here would apply the rolloff twice.
   config.swap_chain_clamp_nits = 10000.f;
-  config.swap_chain_encoding = renodx::draw::ENCODING_PQ;
-  config.swap_chain_output_preset = renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_HDR10;
+  config.swap_chain_encoding = renodx::draw::ENCODING_SCRGB;
+  config.swap_chain_output_preset = renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_SCRGB;
 
   const float3 color = t0.Sample(s0, uv).rgb;
   return float4(renodx::draw::SwapChainPass(color, uv, config).rgb, 1.f);
