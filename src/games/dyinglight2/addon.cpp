@@ -128,6 +128,15 @@ renodx::utils::settings::Settings settings = {
         .is_enabled = []() { return shader_injection.tone_map_type >= 1; },
     },
     new renodx::utils::settings::Setting{
+        .key = "CustomShowAe",
+        .binding = &shader_injection.custom_show_ae,
+        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
+        .default_value = 0.f,
+        .label = "Show Auto Exposure",
+        .section = "Tone Mapping",
+        .tooltip = "Overlays the live t1 auto-exposure scalar (e.g. E0.85, E12.34) in the top-left corner from 0x3E36DA5B.",
+    },
+    new renodx::utils::settings::Setting{
         .key = "CustomPeakRolloffType",
         .binding = &shader_injection.custom_peak_rolloff_type,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
@@ -422,6 +431,7 @@ void OnPresetOff() {
       {"CustomAeMinMult", 1.f},
       {"CustomAeMaxDiv", 1.f},
       {"CustomAeStrength", 1.f},
+      {"CustomShowAe", 0.f},
       {"CustomPeakRolloffType", 0.f},
       {"CustomPeakRolloffStart", 0.f},
       {"ColorGradeHueCorrectionMethod", 0.f},
