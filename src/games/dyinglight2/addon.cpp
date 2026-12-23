@@ -606,6 +606,21 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
         .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
         .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
     });
+    // Restore only the single exact native 1/4-res popup/pause backdrop blur
+    // RT (e.g. 480x270 at 1080p) to fix 8-bit linear banding in 0x1BF90CDB
+    // without re-introducing the broad DLSS 1/4 + 1/16 blur_sizes collisions.
+    const int16_t quarter_w = static_cast<int16_t>(std::max<int>(1, (bb_w + 3) / 4));
+    const int16_t quarter_h = static_cast<int16_t>(std::max<int>(1, (bb_h + 3) / 4));
+    infos.push_back({
+        .old_format = reshade::api::format::r8g8b8a8_typeless,
+        .new_format = reshade::api::format::r16g16b16a16_float,
+        .ignore_size = false,
+        .use_resource_view_cloning = true,
+        .use_resource_view_hot_swap = false,
+        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+        .dimensions = {.width = quarter_w, .height = quarter_h, .depth = 1},
+        .usage_include = reshade::api::resource_usage::render_target,
+    });
   }
   if (upgrade_mode == 1 || upgrade_mode == 3) {
     infos.push_back({
