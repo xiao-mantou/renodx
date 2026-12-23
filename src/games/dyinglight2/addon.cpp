@@ -61,6 +61,10 @@ float dl2_disable_core_shader = 0.f;
 std::atomic<uint32_t> dl2_render_target_probe_count = 0;
 constexpr uint32_t DL2_RENDER_TARGET_PROBE_LIMIT = 48;
 
+// Diagnostic switch: 0 disables the 0x78142288 / 0x80C96448 Screen->Additive
+// blend patch in OnCreateDl2Pipeline / OnInitDl2Pipeline.
+float dl2_enable_blend_patch = 1.f;
+
 static float custom_ui_probe = 0.f;
 
 renodx::utils::settings::Settings settings = {
@@ -356,6 +360,16 @@ renodx::utils::settings::Settings settings = {
         .label = "Custom Shaders",
         .section = "Diagnostics",
         .tooltip = "Needs a restart. Off loads zero shader replacements, so the image is the game's own output through the RenoDX swapchain. Use it to prove whether a visual artifact comes from a replaced shader or from the swapchain / resource upgrade path.",
+        .labels = {"Off", "On"},
+    },
+    new renodx::utils::settings::Setting{
+        .key = "Dx11BlendPatch",
+        .binding = &dl2_enable_blend_patch,
+        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
+        .default_value = 1.f,
+        .label = "Bloom Blend Patch",
+        .section = "Diagnostics",
+        .tooltip = "Needs a restart. Off skips patching one_minus_dest_color -> one on 0x78142288 / 0x80C96448.",
         .labels = {"Off", "On"},
     },
     new renodx::utils::settings::Setting{
@@ -1429,6 +1443,7 @@ bool OnCreateDl2Pipeline(
   if (!logged_first_call.exchange(true, std::memory_order_relaxed)) {
     reshade::log::message(reshade::log::level::info, "[RenoDX] DL2 create_pipeline: active");
   }
+  if (dl2_enable_blend_patch < 0.5f) return false;
   if (subobjects == nullptr || subobject_count == 0) return false;
 
   uint32_t ps_hash = 0;
@@ -1475,6 +1490,7 @@ void OnInitDl2Pipeline(
     reshade::api::pipeline pipeline) {
   static thread_local bool in_init_dl2_pipeline = false;
   if (in_init_dl2_pipeline) return;
+  if (dl2_enable_blend_patch < 0.5f) return;
   if (device == nullptr || subobjects == nullptr || subobject_count == 0 || pipeline.handle == 0) return;
 
   uint32_t ps_hash = 0;
