@@ -341,12 +341,12 @@ renodx::utils::settings::Settings settings = {
     new renodx::utils::settings::Setting{
         .key = "Dx11ResourceUpgrades",
         .binding = &dl2_enable_resource_upgrades,
-        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
         .default_value = 1.f,
         .label = "FP16 Resource Upgrades",
         .section = "Diagnostics",
-        .tooltip = "DX11 only, needs a restart. Off leaves the color chain on the game's 8-bit targets, which removes HDR headroom but isolates upgrade-related artifacts.",
-        .labels = {"Off", "On"},
+        .tooltip = "Needs a restart. Isolates DX12 RGBA8 RT upgrade rules: Off (0 rules), All 3, 0x1ccc Typeless Only, UNORM Only, or sRGB Only.",
+        .labels = {"Off", "All 3", "0x1ccc Typeless Only", "UNORM Only", "sRGB Only"},
     },
     new renodx::utils::settings::Setting{
         .key = "Dx11CustomShaders",
@@ -529,37 +529,50 @@ void OnDl2ProbeInitSwapchain(reshade::api::swapchain* swapchain, bool /*resize*/
   // Lock all DX12 RGBA8 upgrade rules to exact active backbuffer dimensions so
   // non-backbuffer G-Buffer, shadow, AO, reflection, and DLSS-scaled targets are
   // never upgraded to FP16, while avoiding creation-order index drift on reload.
+  const int upgrade_mode = static_cast<int>(dl2_enable_resource_upgrades + 0.5f);
   const int16_t bb_w = static_cast<int16_t>(bb_desc.texture.width);
   const int16_t bb_h = static_cast<int16_t>(bb_desc.texture.height);
-  infos.push_back({
-      .old_format = reshade::api::format::r8g8b8a8_typeless,
-      .new_format = reshade::api::format::r16g16b16a16_float,
-      .ignore_size = false,
-      .use_resource_view_cloning = true,
-      .use_resource_view_hot_swap = false,
-      .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
-      .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
-  });
-  infos.push_back({
-      .old_format = reshade::api::format::r8g8b8a8_unorm,
-      .new_format = reshade::api::format::r16g16b16a16_float,
-      .ignore_size = false,
-      .use_resource_view_cloning = true,
-      .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
-      .usage_include = reshade::api::resource_usage::render_target,
-  });
-  infos.push_back({
-      .old_format = reshade::api::format::r8g8b8a8_unorm_srgb,
-      .new_format = reshade::api::format::r16g16b16a16_float,
-      .ignore_size = false,
-      .use_resource_view_cloning = true,
-      .use_resource_view_hot_swap = true,
-      .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
-      .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
-      .usage_include = reshade::api::resource_usage::render_target,
-  });
+  if (upgrade_mode == 1 || upgrade_mode == 2) {
+    infos.push_back({
+        .old_format = reshade::api::format::r8g8b8a8_typeless,
+        .new_format = reshade::api::format::r16g16b16a16_float,
+        .ignore_size = false,
+        .use_resource_view_cloning = true,
+        .use_resource_view_hot_swap = false,
+        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+        .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
+        .usage = static_cast<reshade::api::resource_usage>(0x1ccc),
+    });
+  }
+  if (upgrade_mode == 1 || upgrade_mode == 3) {
+    infos.push_back({
+        .old_format = reshade::api::format::r8g8b8a8_unorm,
+        .new_format = reshade::api::format::r16g16b16a16_float,
+        .ignore_size = false,
+        .use_resource_view_cloning = true,
+        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+        .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
+        .usage_include = reshade::api::resource_usage::render_target,
+    });
+  }
+  if (upgrade_mode == 1 || upgrade_mode == 4) {
+    infos.push_back({
+        .old_format = reshade::api::format::r8g8b8a8_unorm_srgb,
+        .new_format = reshade::api::format::r16g16b16a16_float,
+        .ignore_size = false,
+        .use_resource_view_cloning = true,
+        .use_resource_view_hot_swap = true,
+        .aspect_ratio = renodx::mods::swapchain::v2::ResourceUpgradeInfo::ANY,
+        .dimensions = {.width = bb_w, .height = bb_h, .depth = 1},
+        .usage_include = reshade::api::resource_usage::render_target,
+    });
+  }
+  {
+    std::stringstream s;
+    s << "[RenoDX] DL2 DX12 upgrade rules: mode=" << upgrade_mode
+      << " rules=" << infos.size() << " size=" << bb_w << "x" << bb_h;
+    reshade::log::message(reshade::log::level::info, s.str().c_str());
+  }
   renodx::utils::resource::upgrade::SetUpgradeInfos(device, infos);
 }
 
