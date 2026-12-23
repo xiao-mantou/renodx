@@ -34,6 +34,7 @@ struct ShaderInjectData {
   float custom_show_ae;
   float custom_ae_meter_min;
   float custom_ae_meter_max;
+  float custom_volumetric_fog;
 };
 
 #ifndef __cplusplus
@@ -73,6 +74,7 @@ cbuffer shader_injection : register(b13) {
 #define CUSTOM_SHOW_AE                         shader_injection.custom_show_ae
 #define CUSTOM_AE_METER_MIN                    shader_injection.custom_ae_meter_min
 #define CUSTOM_AE_METER_MAX                    shader_injection.custom_ae_meter_max
+#define CUSTOM_VOLUMETRIC_FOG                  shader_injection.custom_volumetric_fog
 
 #include "../../shaders/renodx.hlsl"
 
