@@ -12,10 +12,16 @@ cbuffer cb0 : register(b0) {
 
 groupshared float3 gs_accum[4][64];
 
-float SafePowerLuma(float3 rgb, float p) {
+float SafePowerLuma(float3 rgb, float p, float min_luma, float max_luma) {
   float luma = dot(float3(0.212500006f, 0.715399981f, 0.0720999986f), rgb);
   if (!isfinite(luma)) return 0.f;
   luma = max(0.f, luma);
+  if (min_luma > 0.f) {
+    luma = max(luma, min_luma);
+  }
+  if (max_luma > 0.f) {
+    luma = min(luma, max(max_luma, min_luma));
+  }
   if (p < 0.999f && luma > 0.f) {
     luma = pow(luma, p);
   }
@@ -47,11 +53,13 @@ void main(
   const float4 b = t0.GatherBlue(s0_s, uv_t0);
 
   const float p = (RENODX_TONE_MAP_TYPE == 0.f) ? 1.f : clamp(CUSTOM_AUTO_EXPOSURE_POWER, 0.1f, 1.0f);
+  const float min_luma = (RENODX_TONE_MAP_TYPE == 0.f) ? 0.f : max(0.f, CUSTOM_AE_METER_MIN);
+  const float max_luma = (RENODX_TONE_MAP_TYPE == 0.f) ? 0.f : max(0.f, CUSTOM_AE_METER_MAX);
 
-  const float l00 = SafePowerLuma(float3(r.z, g.z, b.z), p);
-  const float l10 = SafePowerLuma(float3(r.w, g.w, b.w), p);
-  const float l01 = SafePowerLuma(float3(r.y, g.y, b.y), p);
-  const float l11 = SafePowerLuma(float3(r.x, g.x, b.x), p);
+  const float l00 = SafePowerLuma(float3(r.z, g.z, b.z), p, min_luma, max_luma);
+  const float l10 = SafePowerLuma(float3(r.w, g.w, b.w), p, min_luma, max_luma);
+  const float l01 = SafePowerLuma(float3(r.y, g.y, b.y), p, min_luma, max_luma);
+  const float l11 = SafePowerLuma(float3(r.x, g.x, b.x), p, min_luma, max_luma);
 
   const uint2 bounds = (uint2)cb0[0].zw;
   float3 local_sum = float3(0.f, 0.f, 0.f);
