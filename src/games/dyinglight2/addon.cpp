@@ -65,6 +65,11 @@ constexpr uint32_t DL2_RENDER_TARGET_PROBE_LIMIT = 48;
 // blend patch in OnCreateDl2Pipeline / OnInitDl2Pipeline.
 float dl2_enable_blend_patch = 1.f;
 
+// Diagnostic switch: isolates which DX12 root signature shape breaks shadows
+// when mutated by mods::shader::OnCreatePipelineLayout.
+// 0=All, 1=Skip 25, 2=Skip 17, 3=Skip 13, 4=Skip 9, 5=Skip <=5.
+float dl2_dx12_inject_filter = 0.f;
+
 static float custom_ui_probe = 0.f;
 
 renodx::utils::settings::Settings settings = {
@@ -371,6 +376,16 @@ renodx::utils::settings::Settings settings = {
         .section = "Diagnostics",
         .tooltip = "Needs a restart. Off skips patching one_minus_dest_color -> one on 0x78142288 / 0x80C96448.",
         .labels = {"Off", "On"},
+    },
+    new renodx::utils::settings::Setting{
+        .key = "Dx12InjectFilter",
+        .binding = &dl2_dx12_inject_filter,
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "DX12 Layout Filter",
+        .section = "Diagnostics",
+        .tooltip = "Needs a restart. Skips injecting b13 root CBV into a specific DX12 root signature size to isolate missing shadows.",
+        .labels = {"All", "Skip 25", "Skip 17", "Skip 13", "Skip 9", "Skip <=5"},
     },
     new renodx::utils::settings::Setting{
         .key = "Dx11LogRenderTargets",
@@ -1675,7 +1690,11 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
           [](reshade::api::device* device, std::span<reshade::api::pipeline_layout_param> params) {
             if (device == nullptr || device->get_api() != reshade::api::device_api::d3d12) return true;
             uint32_t total_dwords = 0;
+            std::string shape_key;
+            shape_key.reserve(params.size() * 4u);
             for (const auto& param : params) {
+              shape_key.push_back(static_cast<char>('0' + static_cast<uint32_t>(param.type)));
+              shape_key.push_back(',');
               switch (param.type) {
                 case reshade::api::pipeline_layout_param_type::push_constants:
                   total_dwords += param.push_constants.count;
@@ -1689,7 +1708,37 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
                   break;
               }
             }
-            return (total_dwords + 2u) <= 64u;
+            const int filter = static_cast<int>(dl2_dx12_inject_filter + 0.5f);
+            bool allow = (total_dwords + 2u) <= 64u;
+            const std::size_t n = params.size();
+            if (filter == 1 && n == 25) allow = false;
+            else if (filter == 2 && n == 17) allow = false;
+            else if (filter == 3 && n == 13) allow = false;
+            else if (filter == 4 && n == 9) allow = false;
+            else if (filter == 5 && n <= 5) allow = false;
+
+            static std::mutex layout_log_mutex;
+            static std::unordered_set<std::string> logged_shapes;
+            bool first = false;
+            {
+              const std::scoped_lock lock(layout_log_mutex);
+              first = logged_shapes.insert(shape_key + ":" + std::to_string(total_dwords)).second;
+            }
+            if (first) {
+              std::stringstream s;
+              s << "[RenoDX] DL2 layout shape: size=" << n
+                << " dwords=" << total_dwords
+                << " filter=" << filter
+                << " allow=" << (allow ? 1 : 0)
+                << " types=[";
+              for (std::size_t i = 0; i < n; ++i) {
+                if (i > 0) s << ',';
+                s << static_cast<uint32_t>(params[i].type);
+              }
+              s << ']';
+              reshade::log::message(reshade::log::level::info, s.str().c_str());
+            }
+            return allow;
           };
       // Match the register used by shared.h (b13, space50 for DX12). The old
       // DX12 path set this explicitly; leaving it at the auto-selected b0
