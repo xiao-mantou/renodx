@@ -1836,7 +1836,14 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
                                       : has_disabled_shader
                                           ? filtered_custom_shaders
                                           : custom_shaders;
-  renodx::mods::shader::Use(fdw_reason, active_custom_shaders, &shader_injection);
+  static bool shader_mod_attached = false;
+  if (fdw_reason == DLL_PROCESS_ATTACH && use_custom_shaders) {
+    renodx::mods::shader::Use(fdw_reason, active_custom_shaders, &shader_injection);
+    shader_mod_attached = true;
+  } else if (fdw_reason == DLL_PROCESS_DETACH && shader_mod_attached) {
+    renodx::mods::shader::Use(fdw_reason, active_custom_shaders, &shader_injection);
+    shader_mod_attached = false;
+  }
 
   if (fdw_reason == DLL_PROCESS_DETACH) {
     reshade::unregister_addon(h_module);
