@@ -1666,12 +1666,37 @@ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
 
       renodx::mods::shader::allow_multiple_push_constants = true;
       renodx::mods::shader::force_pipeline_cloning = true;
+      // Only inject cbuffer b13 into small post-process/UI DX12 root signatures
+      // (observed sizes: 2, 3, 5) while skipping DL2's large scene/shadow/RT
+      // layouts (observed sizes: 9, 13, 17, 25) and enforcing the 64-DWORD limit.
+      renodx::mods::shader::on_create_pipeline_layout =
+          [](reshade::api::device* device, std::span<reshade::api::pipeline_layout_param> params) {
+            if (device == nullptr || device->get_api() != reshade::api::device_api::d3d12) return true;
+            if (params.size() > 6) return false;
+            uint32_t total_dwords = 0;
+            for (const auto& param : params) {
+              switch (param.type) {
+                case reshade::api::pipeline_layout_param_type::push_constants:
+                  total_dwords += param.push_constants.count;
+                  break;
+                case reshade::api::pipeline_layout_param_type::push_descriptors:
+                case reshade::api::pipeline_layout_param_type::push_descriptors_with_ranges:
+                  total_dwords += 2u;
+                  break;
+                default:
+                  total_dwords += 1u;
+                  break;
+              }
+            }
+            constexpr uint32_t kInjectionDwords = sizeof(ShaderInjectData) / sizeof(float);
+            return (total_dwords + kInjectionDwords) <= 64u;
+          };
       // Match the register used by shared.h (b13, space50 for DX12). The old
       // DX12 path set this explicitly; leaving it at the auto-selected b0
       // causes replacement pipelines to be built against the wrong layout.
       renodx::mods::shader::expected_constant_buffer_index = 13;
 
-      renodx::mods::swapchain::v2::SetUseHDR10(false);
+      renodx::mods::swapchain::v2::SetUseHDR10(true);
       renodx::mods::swapchain::v2::prevent_full_screen = false;
       renodx::mods::swapchain::v2::force_borderless = false;
       renodx::mods::swapchain::v2::swapchain_proxy_compatibility_mode = false;
